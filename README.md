@@ -1,6 +1,6 @@
 # FNF Mobile (Android) - port de FNF-Mobile-PSP-2
 
-El repo original solo trae `FNF_PS2.ISO` (ejecutable MIPS de PS2 compilado, sin codigo fuente), asi que
+Antes Funcionaba con `FNF_PS2.ISO` (ejecutable MIPS de PS2 compilado, sin codigo fuente), asi que
 no se puede recompilar para ARM. Este proyecto es un **motor nuevo en C++/SDL2** que lee los assets del
 ISO (sprites, atlas Sparrow, charts JSON, OGG) y corre en Android **armeabi-v7a** y **arm64-v8a**.
 
