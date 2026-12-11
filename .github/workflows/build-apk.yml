@@ -31,8 +31,14 @@ jobs:
         with:
           validate-wrappers: false
 
-      - name: Configurar Android SDK
+      - name: Configurar Android SDK, NDK y CMake
         uses: android-actions/setup-android@v3
+        with:
+          packages: >
+            platforms;android-34
+            build-tools;34.0.0
+            ndk;26.1.10909125
+            cmake;3.22.1
 
       - name: Dar permisos de ejecución
         run: |
@@ -40,13 +46,6 @@ jobs:
           if [ -d "tools" ]; then
             find tools -name "*.sh" -exec chmod +x {} +
           fi
-
-      - name: Instalar NDK, CMake y SDK
-        run: |
-          set +o pipefail
-          yes | sdkmanager --licenses > /dev/null
-          set -o pipefail
-          sdkmanager --install "ndk;26.1.10909125" "cmake;3.22.1" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Descargar SDL2
         run: ./tools/fetch_sdl.sh
