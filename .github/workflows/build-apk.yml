@@ -5,9 +5,8 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Si llegan varios pushes seguidos a la misma rama, solo se compila el ultimo
 concurrency:
-  group: build-apk-${{ github.ref }}
+  group: build-apk-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -18,47 +17,60 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
-      - uses: android-actions/setup-android@v3
+      - name: Configurar Gradle y caché
+        uses: gradle/actions/setup-gradle@v4
 
-      # Los permisos de ejecucion se pierden al subir el repo desde Windows o desde la web de GitHub
-      - name: Dar permisos de ejecucion
-        run: chmod +x gradlew tools/*.sh
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Instalar NDK y CMake
+      - name: Dar permisos de ejecución
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
+          chmod +x gradlew
+          if [ -d "tools" ]; then
+            find tools -name "*.sh" -exec chmod +x {} +
+          fi
+
+      - name: Instalar NDK, CMake y SDK
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses > /dev/null
+          set -o pipefail
           sdkmanager --install "ndk;26.1.10909125" "cmake;3.22.1" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Descargar SDL2
-        run: tools/fetch_sdl.sh
+        run: ./tools/fetch_sdl.sh
 
-      - name: Crear keystore de debug si falta
+      - name: Crear keystore si falta
         run: |
-          mkdir -p ~/.android
-          [ -f ~/.android/debug.keystore ] || keytool -genkeypair -v -keystore ~/.android/debug.keystore \
-            -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
-            -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
-      # El NDK y CMake estan fijados en app/build.gradle (ndkVersion / cmake version)
-      - name: Compilar
+      - name: Compilar APK
         run: ./gradlew --no-daemon --stacktrace assembleRelease
 
       - name: Recopilar APKs
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/*.apk out/
+          find app/build/outputs/apk/release/ -name "*.apk" -exec cp {} out/ \;
           ls -la out
 
-      - uses: actions/upload-artifact@v4
+      - name: Subir APKs
+        uses: actions/upload-artifact@v4
         with:
-          name: FNF-Mobile-APKs
+          name: FNF-Mobile-APKs-${{ github.run_number }}
           path: out/*.apk
           if-no-files-found: error
+          
