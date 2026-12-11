@@ -1,0 +1,7 @@
+app/jni/SDL/
+app/.cxx/
+build/
+.gradle/
+local.properties
+*.iml
+.idea/

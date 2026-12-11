@@ -1,0 +1,48 @@
+<?xml version='1.0' encoding='utf-8'?>
+<TextureAtlas imagePath="DADDY_DEAREST.png" pages="1">
+  <SubTexture name="Dad Sing Note DOWN0000" x="379" y="349" width="100" height="155" frameX="0" frameY="-1" frameWidth="100" frameHeight="156" />
+  <SubTexture name="Dad Sing Note DOWN0001" x="379" y="349" width="100" height="155" frameX="0" frameY="-1" frameWidth="100" frameHeight="156" />
+  <SubTexture name="Dad Sing Note DOWN0002" x="279" y="349" width="98" height="156" frameX="-1" frameY="0" frameWidth="100" frameHeight="156" />
+  <SubTexture name="Dad Sing Note DOWN0003" x="279" y="349" width="98" height="156" frameX="-1" frameY="0" frameWidth="100" frameHeight="156" />
+  <SubTexture name="Dad Sing Note DOWN0004" x="279" y="349" width="98" height="156" frameX="-1" frameY="0" frameWidth="100" frameHeight="156" />
+  <SubTexture name="Dad Sing Note DOWN0005" x="279" y="349" width="98" height="156" frameX="-1" frameY="0" frameWidth="100" frameHeight="156" />
+  <SubTexture name="Dad Sing Note DOWN0006" x="279" y="349" width="98" height="156" frameX="-1" frameY="0" frameWidth="100" frameHeight="156" />
+  <SubTexture name="Dad Sing Note LEFT0000" x="100" y="178" width="79" height="165" frameX="0" frameY="0" frameWidth="79" frameHeight="165" />
+  <SubTexture name="Dad Sing Note RIGHT0000" x="269" y="2" width="99" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0001" x="269" y="2" width="99" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0002" x="370" y="2" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0003" x="370" y="2" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0004" x="2" y="178" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0005" x="2" y="178" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0006" x="370" y="2" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0007" x="370" y="2" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0008" x="2" y="178" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0009" x="2" y="178" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0010" x="370" y="2" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0011" x="370" y="2" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0012" x="2" y="178" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0013" x="2" y="178" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0014" x="370" y="2" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0015" x="370" y="2" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0016" x="2" y="178" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0017" x="2" y="178" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note RIGHT0018" x="370" y="2" width="96" height="169" frameX="0" frameY="0" frameWidth="99" frameHeight="169" />
+  <SubTexture name="Dad Sing Note UP0000" x="2" y="2" width="87" height="174" frameX="0" frameY="0" frameWidth="87" frameHeight="174" />
+  <SubTexture name="Dad Sing Note UP0001" x="2" y="2" width="87" height="174" frameX="0" frameY="0" frameWidth="87" frameHeight="174" />
+  <SubTexture name="Dad Sing Note UP0002" x="91" y="2" width="87" height="172" frameX="0" frameY="-2" frameWidth="87" frameHeight="174" />
+  <SubTexture name="Dad Sing Note UP0003" x="91" y="2" width="87" height="172" frameX="0" frameY="-2" frameWidth="87" frameHeight="174" />
+  <SubTexture name="Dad Sing Note UP0004" x="180" y="2" width="87" height="172" frameX="0" frameY="-2" frameWidth="87" frameHeight="174" />
+  <SubTexture name="Dad idle dance0000" x="181" y="178" width="89" height="163" frameX="-1" frameY="0" frameWidth="91" frameHeight="163" />
+  <SubTexture name="Dad idle dance0001" x="181" y="178" width="89" height="163" frameX="-1" frameY="0" frameWidth="91" frameHeight="163" />
+  <SubTexture name="Dad idle dance0002" x="2" y="349" width="91" height="161" frameX="0" frameY="-2" frameWidth="91" frameHeight="163" />
+  <SubTexture name="Dad idle dance0003" x="2" y="349" width="91" height="161" frameX="0" frameY="-2" frameWidth="91" frameHeight="163" />
+  <SubTexture name="Dad idle dance0004" x="95" y="349" width="90" height="161" frameX="0" frameY="-2" frameWidth="91" frameHeight="163" />
+  <SubTexture name="Dad idle dance0005" x="95" y="349" width="90" height="161" frameX="0" frameY="-2" frameWidth="91" frameHeight="163" />
+  <SubTexture name="Dad idle dance0006" x="187" y="349" width="90" height="161" frameX="-1" frameY="-2" frameWidth="91" frameHeight="163" />
+  <SubTexture name="Dad idle dance0007" x="187" y="349" width="90" height="161" frameX="-1" frameY="-2" frameWidth="91" frameHeight="163" />
+  <SubTexture name="Dad idle dance0008" x="272" y="178" width="89" height="163" frameX="-1" frameY="0" frameWidth="91" frameHeight="163" />
+  <SubTexture name="Dad idle dance0009" x="272" y="178" width="89" height="163" frameX="-1" frameY="0" frameWidth="91" frameHeight="163" />
+  <SubTexture name="Dad idle dance0010" x="363" y="178" width="89" height="163" frameX="-1" frameY="0" frameWidth="91" frameHeight="163" />
+  <SubTexture name="Dad idle dance0011" x="363" y="178" width="89" height="163" frameX="-1" frameY="0" frameWidth="91" frameHeight="163" />
+  <SubTexture name="Dad idle dance0012" x="181" y="178" width="89" height="163" frameX="-1" frameY="0" frameWidth="91" frameHeight="163" />
+</TextureAtlas>

@@ -1,0 +1,2 @@
+# Copialo como local.properties y ajusta la ruta de tu SDK si compilas en tu PC
+sdk.dir=/ruta/a/Android/Sdk

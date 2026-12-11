@@ -1,0 +1,12 @@
+# slug|title|week|bpm|p2|stage
+tutorial|Tutorial|TUTORIAL|100|gf|theater
+bopeebo|Bopeebo|WEEK 1|100|dad|theater
+fresh|Fresh|WEEK 1|120|dad|theater
+dadbattle|Dadbattle|WEEK 1|180|dad|theater
+spookeez|Spookeez|WEEK 2|150|spooky|spooky
+south|South|WEEK 2|165|spooky|spooky
+monster|Monster|WEEK 2|95|monster|spooky
+pico|Pico|WEEK 3|150|pico|rooftop
+philly|Philly Nice|WEEK 3|175|pico|rooftop
+blammed|Blammed|WEEK 3|165|pico|rooftop
+song342|song342|WEEK EXE|200|sonicexe|carlos

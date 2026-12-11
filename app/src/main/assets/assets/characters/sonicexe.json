@@ -1,0 +1,93 @@
+{
+  "animations": [
+    {
+      "loop": false,
+      "offsets": [
+        171,
+        -20
+      ],
+      "anim": "singLEFT",
+      "fps": 24,
+      "name": "SONICmoveLEFT",
+      "indices": []
+    },
+    {
+      "loop": false,
+      "offsets": [
+        80,
+        -10
+      ],
+      "anim": "singDOWN",
+      "fps": 24,
+      "name": "SONICmoveDOWN",
+      "indices": []
+    },
+    {
+      "loop": false,
+      "offsets": [
+        0,
+        50
+      ],
+      "anim": "singUP",
+      "fps": 24,
+      "name": "SONICmoveUP",
+      "indices": []
+    },
+    {
+      "loop": false,
+      "offsets": [
+        3,
+        53
+      ],
+      "anim": "singRIGHT",
+      "fps": 24,
+      "name": "SONICmoveRIGHT",
+      "indices": []
+    },
+    {
+      "loop": false,
+      "offsets": [
+        50,
+        -16
+      ],
+      "anim": "Laugh",
+      "fps": 24,
+      "name": "SONIClaugh",
+      "indices": []
+    },
+    {
+      "offsets": [
+        0,
+        0
+      ],
+      "indices": [],
+      "fps": 24,
+      "anim": "idle",
+      "loop": true,
+      "name": "SONICmoveIDLE"
+    }
+  ],
+  "vocals_file": "",
+  "no_antialiasing": false,
+  "image": "characters/SonicAssets",
+  "position": [
+    100,
+    160
+  ],
+  "healthicon": "carlos",
+  "flip_x": false,
+  "healthbar_colors": [
+    3,
+    101,
+    202
+  ],
+  "camera_position": [
+    0,
+    0
+  ],
+  "sing_duration": 4,
+  "scale": 1,
+  "_editor_isPlayer": false,
+  "atlas_scale": 0.114309,
+  "atlas_pages": 1
+}
