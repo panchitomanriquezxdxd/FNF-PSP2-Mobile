@@ -22,3 +22,16 @@ void audioSetVoiceVolume(float v);
 bool audioSongFinished();
 double audioSongTimeMs();  // posicion estimada de lo que se esta oyendo ahora
 void audioPlaySfx(Pcm* p, float vol = 1.f);
+
+// sonidos controlables (los que crean los scripts). id > 0; 0 = no se pudo.
+int audioSoundPlay(Pcm* p, float vol, bool loop);
+void audioSoundStop(int id);
+void audioSoundStopAll();
+void audioSoundPause(int id, bool pause);
+void audioSoundPauseAll(bool pause);  // pausa de la partida (independiente de la pausa de cada sonido)
+bool audioSoundAlive(int id);
+void audioSoundSetVolume(int id, float v);
+float audioSoundGetVolume(int id);
+void audioSoundSetTime(int id, double ms);
+double audioSoundGetTime(int id);
+void audioSoundFade(int id, double seconds, float from, float to);

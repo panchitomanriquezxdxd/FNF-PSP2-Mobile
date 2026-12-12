@@ -17,7 +17,13 @@ struct SfxVoice {
     Pcm* p;
     size_t pos;
     float vol;
+    int id = 0;  // 0 = efecto corto del juego
+    bool loop = false, paused = false;
+    float fadeFrom = 0, fadeTo = 0;
+    size_t fadeLen = 0, fadePos = 0;
 };
+static int gNextSoundId = 1;
+static bool gSoundsPaused = false;
 static Pcm* gInst = nullptr;
 static Pcm* gVoices = nullptr;
 static bool gPlaying = false;
@@ -59,12 +65,22 @@ static void mix(void*, Uint8* stream, int len) {
     }
     for (auto& v : gSfx) {
         size_t n = v.p->frames();
-        for (size_t i = 0; i < frames && v.pos < n; i++, v.pos++) {
+        if (v.paused || (v.id && gSoundsPaused) || n == 0) continue;
+        for (size_t i = 0; i < frames; i++, v.pos++) {
+            if (v.pos >= n) {
+                if (!v.loop) break;
+                v.pos = 0;
+            }
+            if (v.fadeLen) {
+                float k = (float)++v.fadePos / v.fadeLen;
+                v.vol = v.fadeFrom + (v.fadeTo - v.fadeFrom) * std::min(1.f, k);
+                if (v.fadePos >= v.fadeLen) v.fadeLen = 0;
+            }
             acc[i * 2] += (int32_t)(v.p->s[v.pos * 2] * v.vol);
             acc[i * 2 + 1] += (int32_t)(v.p->s[v.pos * 2 + 1] * v.vol);
         }
     }
-    gSfx.erase(std::remove_if(gSfx.begin(), gSfx.end(), [](const SfxVoice& v) { return v.pos >= v.p->frames(); }),
+    gSfx.erase(std::remove_if(gSfx.begin(), gSfx.end(), [](const SfxVoice& v) { return (!v.loop && v.pos >= v.p->frames()) || v.p->frames() == 0; }),
                gSfx.end());
     for (size_t i = 0; i < frames * 2; i++) out[i] = (int16_t)std::max(-32768, std::min(32767, acc[i]));
 }
@@ -203,7 +219,7 @@ double audioSongTimeMs() {
     SDL_LockAudioDevice(gDev);
     double t;
     if (!gHaveCb) {
-        t = gCursor * 1000.0 / gRate;
+        t = gCursor > (size_t)gBufFrames ? (gCursor - gBufFrames) * 1000.0 / gRate : 0.0;
     } else {
         double since = (double)(SDL_GetPerformanceCounter() - gCbPerf) / (double)SDL_GetPerformanceFrequency();
         since = std::min(since, 0.08);
@@ -220,4 +236,80 @@ void audioPlaySfx(Pcm* p, float vol) {
     SDL_LockAudioDevice(gDev);
     if (gSfx.size() < 24) gSfx.push_back({p, 0, vol});
     SDL_UnlockAudioDevice(gDev);
+}
+
+// ---------------- sonidos controlables
+static SfxVoice* findSound(int id) {
+    for (auto& v : gSfx)
+        if (id > 0 && v.id == id) return &v;
+    return nullptr;
+}
+// ejecuta fn sobre la voz con el mezclador bloqueado
+template <class F> static void withSound(int id, F fn) {
+    if (!gDev) return;
+    SDL_LockAudioDevice(gDev);
+    if (SfxVoice* v = findSound(id)) fn(*v);
+    SDL_UnlockAudioDevice(gDev);
+}
+
+int audioSoundPlay(Pcm* p, float vol, bool loop) {
+    if (!gDev || !p || p->frames() == 0) return 0;
+    int id = 0;
+    SDL_LockAudioDevice(gDev);
+    if (gSfx.size() < 48) {
+        SfxVoice v{p, 0, vol};
+        v.id = id = gNextSoundId++;
+        v.loop = loop;
+        gSfx.push_back(v);
+    }
+    SDL_UnlockAudioDevice(gDev);
+    return id;
+}
+void audioSoundStop(int id) {
+    withSound(id, [](SfxVoice& v) { v.loop = false, v.pos = v.p->frames(), v.id = 0, v.vol = 0; });
+}
+void audioSoundStopAll() {
+    if (!gDev) return;
+    SDL_LockAudioDevice(gDev);
+    gSfx.erase(std::remove_if(gSfx.begin(), gSfx.end(), [](const SfxVoice& v) { return v.id != 0; }), gSfx.end());
+    gSoundsPaused = false;
+    SDL_UnlockAudioDevice(gDev);
+}
+void audioSoundPause(int id, bool pause) {
+    withSound(id, [&](SfxVoice& v) { v.paused = pause; });
+}
+void audioSoundPauseAll(bool pause) {
+    if (!gDev) return;
+    SDL_LockAudioDevice(gDev);
+    gSoundsPaused = pause;
+    SDL_UnlockAudioDevice(gDev);
+}
+bool audioSoundAlive(int id) {
+    bool alive = false;
+    withSound(id, [&](SfxVoice& v) { alive = v.loop || v.pos < v.p->frames(); });
+    return alive;
+}
+void audioSoundSetVolume(int id, float vol) {
+    withSound(id, [&](SfxVoice& v) { v.vol = vol, v.fadeLen = 0; });
+}
+float audioSoundGetVolume(int id) {
+    float r = 0;
+    withSound(id, [&](SfxVoice& v) { r = v.vol; });
+    return r;
+}
+void audioSoundSetTime(int id, double ms) {
+    withSound(id, [&](SfxVoice& v) { v.pos = std::min(v.p->frames(), (size_t)(std::max(0.0, ms) * gRate / 1000.0)); });
+}
+double audioSoundGetTime(int id) {
+    double r = 0;
+    withSound(id, [&](SfxVoice& v) { r = v.pos * 1000.0 / gRate; });
+    return r;
+}
+void audioSoundFade(int id, double seconds, float from, float to) {
+    withSound(id, [&](SfxVoice& v) {
+        v.vol = from;
+        v.fadeFrom = from, v.fadeTo = to;
+        v.fadePos = 0;
+        v.fadeLen = std::max<size_t>(1, (size_t)(seconds * gRate));
+    });
 }

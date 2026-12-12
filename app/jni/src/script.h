@@ -39,12 +39,18 @@ struct Script {
 class Scripts {
 public:
     explicit Scripts(Play& p) : play(p) {}
+    ~Scripts();  // guarda los datos de setDataFromSave
     void loadForSong();                     // busca y carga los .lua de la cancion
     bool add(const std::string& path);      // carga un .lua suelto
     // llama fn en todos los scripts; true si alguno devolvio Function_Stop
     bool call(const std::string& fn, std::vector<LVal> args = {});
     void setGlobal(const std::string& name, const LVal& v);
     void updateTweens(float dt);
+    Script* find(const std::string& name);  // por ruta o nombre de archivo (con o sin .lua)
+    LVal callOne(Script& s, const std::string& fn, const std::vector<LVal>& args);
+    void setIn(Script& s, const std::string& name, const LVal& v);
+    LVal getFrom(Script& s, const std::string& name);
+    void callOthers(const Script* self, const std::string& fn, const std::vector<LVal>& args);
     void frameStart(float dt);
     bool empty() const { return list.empty(); }
     size_t count() const { return list.size(); }

@@ -182,5 +182,5 @@ void Character::draw(float zoom) const {
     float dw = f->w * scale, dh = f->h * scale;
     float X = (dx - GW / 2.f) * zoom + GW / 2.f, Y = (dy - GH / 2.f) * zoom + GH / 2.f;
     SDL_Rect src{f->x, f->y, f->w, f->h};
-    drawTex(tex, &src, X, Y, dw * zoom, dh * zoom, alpha, flipX);
+    drawTex(tex, &src, X, Y, dw * zoom, dh * zoom, alpha, flipX, false, angle, tintR, tintG, tintB);
 }

@@ -126,12 +126,39 @@ bool LuaObj::finished() const {
     return !it->second.loop && (int)(t * it->second.fps) >= (int)it->second.frames.size();
 }
 
+// ------------------------------------------------------------ texturas de nota
+const NoteSkin* Play::noteSkin(const std::string& image) {
+    if (image.empty()) return nullptr;
+    auto it = noteSkins.find(image);
+    if (it != noteSkins.end()) return it->second.get();
+    auto& slot = noteSkins[image];
+    std::string png = modFind("images/" + image + ".png"), xml = modFind("images/" + image + ".xml");
+    if (png.empty() || xml.empty()) return nullptr;
+    std::unique_ptr<NoteSkin> s(new NoteSkin());
+    if (!s->atlas.load(xml, png, 1)) return nullptr;
+    static const char* C[4] = {"purple", "blue", "green", "red"};
+    auto first = [&](const std::string& prefix) -> const Frame* {
+        auto v = s->atlas.anim(prefix, {});
+        return v.empty() ? nullptr : v[0];
+    };
+    for (int i = 0; i < 4; i++) {
+        std::string c = C[i];
+        s->head[i] = first(c + "0");
+        s->body[i] = first(c + " hold piece");
+        s->tail[i] = first(c + " hold end");
+        if (!s->tail[i] && i == 0) s->tail[i] = first("pruple end hold");  // errata del NOTE_assets original
+    }
+    slot = std::move(s);
+    return slot.get();
+}
+
 // ------------------------------------------------------------ partida
 Play::Play() = default;
 
 Play::~Play() {
     if (scripts) scripts->call("onDestroy");
     scripts.reset();
+    audioSoundStopAll();  // sonidos en bucle de los scripts
     audioStopSong();  // bloquea el mezclador antes de liberar la musica
     delete inst;
     delete voices;
@@ -651,6 +678,7 @@ void Play::updateScripted(float dt) {
         Camera& c = cam[i];
         if (c.shakeT > 0) c.shakeT -= dt;
         if (c.flashT > 0) c.flashT -= dt;
+        if (c.fadeT > 0) c.fadeT -= dt;
         float base = i == CAM_GAME ? defaultCamZoom : 1.f;
         bool tweened = false;
         for (auto& tw : tweens)
@@ -663,6 +691,11 @@ void Play::updateScripted(float dt) {
         pxPerMs = 0.45 * (speedFrom + (speedTo - speedFrom) * k);
         if (k >= 1.0) speedDur = 0;
     }
+    std::vector<std::string> ended;
+    for (auto& s : sounds)
+        if (!audioSoundAlive(s.second)) ended.push_back(s.first);
+    for (auto& tag : ended) sounds.erase(tag);
+    for (auto& tag : ended) scripts->call("onSoundFinished", {tag});
     for (auto& l : debugLines) l.second -= dt;
     debugLines.erase(std::remove_if(debugLines.begin(), debugLines.end(),
                                     [](const std::pair<std::string, float>& l) { return l.second <= 0; }),
@@ -686,6 +719,7 @@ void Play::update(float dt) {
     iconBump = std::max(0.f, iconBump - dt * 4.f);
     updateCamera(dt);
     if (countdownShow > 0) countdownShow -= dt;
+    if (resumeGrace > 0) resumeGrace -= dt;
 
     if (!countdownStarted) {  // esperando a que el script arranque la cuenta
         if (endRequested) {
@@ -760,6 +794,11 @@ void Play::update(float dt) {
             triggerEvent(events[i].name, events[i].v1, events[i].v2, events[i].t);
         }
 
+        while (spawnIndex < notes.size() && notes[spawnIndex].t - songPos < 2000.0 / std::max(0.05, pxPerMs / 0.45)) {
+            const Note& n = notes[spawnIndex];
+            scripts->call("onSpawnNote", {(int)spawnIndex, n.lane, n.type, n.len > 0, n.t});
+            spawnIndex++;
+        }
         for (auto& n : notes) {
             if (n.t - songPos > 200) break;
             if (n.player) {
@@ -775,6 +814,7 @@ void Play::update(float dt) {
                 if (n.hit && n.holding) {
                     if (songPos >= n.t + n.len - 30) {
                         n.holding = false;
+                        n.done = true;
                         if (autoplay) held[n.lane] = false;
                         strumAnim[4 + n.lane] = held[n.lane] ? 1 : 0;
                     } else if (held[n.lane]) {
@@ -787,7 +827,7 @@ void Play::update(float dt) {
                         }
                         health = std::min(2.f, health + 0.1f * dt);
                         audioSetVoiceVolume(1.f);
-                    } else {
+                    } else if (resumeGrace <= 0) {
                         n.holding = false;  // soltado antes de tiempo
                         health = std::max(0.f, health - 0.03f);
                         combo = 0;
@@ -797,7 +837,7 @@ void Play::update(float dt) {
             } else {
                 if (!n.hit && !n.ignore && songPos >= n.t) opponentHit(n);
                 if (n.hit && n.holding) {
-                    if (songPos >= n.t + n.len) n.holding = false;
+                    if (songPos >= n.t + n.len) n.holding = false, n.done = true;
                     else {
                         ((n.gfNote && hasGf) ? gf : opp).holdTimer = 0;
                         strumAnimT[n.lane] = 0.1f;
@@ -817,6 +857,7 @@ void Play::update(float dt) {
                 state = PState::DEAD;
                 releaseAll();
                 audioPauseSong(true);
+                for (auto& s : sounds) audioSoundPause(s.second, true);
                 if (sfxMiss) audioPlaySfx(sfxMiss);
                 scripts->call("onGameOverStart");
                 return;
@@ -849,14 +890,19 @@ void Play::pause(bool p) {
         if (scripts->call("onPause")) return;
         releaseAll();
         prevState = state;
+        pausedDownscroll = gSet.downscroll;
         state = PState::PAUSED;
         optionsOpen = false;
         if (audioStarted) audioPauseSong(true);
+        audioSoundPauseAll(true);
     } else if (!p && state == PState::PAUSED) {
+        audioSoundPauseAll(false);
         state = prevState;
         if (audioStarted) audioPauseSong(false);
         // el modo downscroll pudo cambiar desde la pausa
-        for (int i = 0; i < 8; i++) strums[i].y = strumY();
+        resumeGrace = 0.5f;
+        if (pausedDownscroll != gSet.downscroll)
+            for (int i = 0; i < 8; i++) strums[i].y = strumY();
         scripts->setGlobal("downscroll", gSet.downscroll);
         scripts->call("onResume");
     }
@@ -869,6 +915,7 @@ void Play::drawStrum(int idx) {
     drawTex(notesTex, &src, s.x, s.y, 112, 112, s.alpha, false, false, s.angle);
 }
 
+// orden: primero todas las colas y encima todas las flechas (las notas largas tambien llevan flecha)
 void Play::drawNotes() {
     bool down = gSet.downscroll;
     for (int pass = 0; pass < 2; pass++) {
@@ -876,44 +923,69 @@ void Play::drawNotes() {
             int si = (n.player ? 4 : 0) + n.lane;
             const Strum& s = strums[si];
             double dist = (n.t - songPos) * pxPerMs;
-            if (dist > GH + 200) break;
-            if (n.hit && n.len <= 0) continue;
-            if (n.hit && !n.holding && n.len > 0 && songPos > n.t + n.len) continue;
+            if (dist > (GH + 200) * 4) break;  // margen para notas con multSpeed < 1
+            if (n.done || (n.hit && n.len <= 0)) continue;
+            if (n.hit && !n.holding && songPos > n.t + n.len) continue;
             float alpha = n.alpha * std::min(1.f, s.alpha / (n.player ? 1.f : 0.85f));
             float x = s.x + n.offsetX;
             auto noteY = [&](double t) {
-                float d = (float)((t - songPos) * pxPerMs);
+                float d = scrollDist(n, t);
                 return s.y + n.offsetY + (down ? -d : d);
             };
             Uint8 cr = 255, cg = 255, cb = 255;
             if (n.type == "Hurt Note") cr = 120, cg = 20, cb = 20;
-            if (n.len > 0) {
-                if (pass != 0) continue;
+            if (pass == 0) {
+                if (n.len <= 0) continue;
                 double endT = n.t + n.len;
                 double startT = (n.hit && n.holding) ? std::max(n.t, songPos) : n.t;
                 float y0 = noteY(startT) + 56, y1 = noteY(endT) + 56;
                 float top = std::min(y0, y1), bot = std::max(y0, y1);
                 if (bot < -50 || top > GH + 50) continue;
                 float a = alpha * (n.miss || (n.hit && !n.holding) ? 0.35f : 0.9f);
-                float capH = 24 * 1.75f;
+                float capH = std::min(22 * 1.75f, bot - top);
                 float bw = 17 * 1.75f;
                 float cx = x + 56 - bw / 2;
-                SDL_Rect body{23, 262, 17, 48}, cap{23, 318, 17, 24};
+                const NoteSkin* sk = n.skin;
+                if (sk && sk->body[n.lane] && sk->tail[n.lane]) {
+                    const Frame *b = sk->body[n.lane], *t = sk->tail[n.lane];
+                    float tw = b->w * 0.7f, th = std::min(t->h * 0.7f, bot - top), tx = x + 56 - tw / 2;
+                    float bh = std::max(0.f, bot - top - th);
+                    drawSkinNote(n, b, tx, down ? top + th : top, tw, bh, a, down);
+                    drawSkinNote(n, t, tx, down ? top : bot - th, t->w * 0.7f, th, a, down);
+                    continue;
+                }
+                // cada linea tiene su columna de color; la punta empieza en y=320 (318-319 es el borde del cuerpo)
+                SDL_Rect body{n.lane * 64 + 23, 262, 17, 48}, cap{n.lane * 64 + 23, 320, 17, 22};
+                float bodyH = std::max(0.f, bot - top - capH);
                 if (!down) {
-                    drawTex(notesTex, &body, cx, top, bw, std::max(0.f, bot - top - capH + 2), a, false, false, 0, cr, cg, cb);
+                    drawTex(notesTex, &body, cx, top, bw, bodyH, a, false, false, 0, cr, cg, cb);
                     drawTex(notesTex, &cap, cx, bot - capH, bw, capH, a, false, false, 0, cr, cg, cb);
                 } else {
-                    drawTex(notesTex, &body, cx, top + capH - 2, bw, std::max(0.f, bot - top - capH + 2), a, false, false, 0, cr, cg, cb);
+                    drawTex(notesTex, &body, cx, top + capH, bw, bodyH, a, false, false, 0, cr, cg, cb);
                     drawTex(notesTex, &cap, cx, top, bw, capH, a, false, true, 0, cr, cg, cb);
                 }
-            } else if (pass == 1 && !n.hit) {
+            } else if (!n.hit) {
                 float y = noteY(n.t);
                 if (y < -130 || y > GH + 20) continue;
+                float a = alpha * (n.miss ? 0.3f : 1.f);
+                if (n.skin && n.skin->head[n.lane]) {
+                    const Frame* f = n.skin->head[n.lane];
+                    float w = f->w * 0.7f, h = f->h * 0.7f;
+                    drawSkinNote(n, f, x + 56 - w / 2, y + 56 - h / 2, w, h, a, false);
+                    continue;
+                }
                 SDL_Rect src{n.lane * 64, 192, 64, 64};
-                drawTex(notesTex, &src, x, y, 112, 112, alpha * (n.miss ? 0.3f : 1.f), false, false, s.angle, cr, cg, cb);
+                drawTex(notesTex, &src, x, y, 112, 112, a, false, false, s.angle + n.angle, cr, cg, cb);
             }
         }
     }
+}
+
+void Play::drawSkinNote(const Note& n, const Frame* f, float x, float y, float w, float h, float alpha, bool flipY) {
+    if (n.skin->atlas.pages.empty()) return;
+    SDL_Rect src{f->x, f->y, f->w, f->h};
+    double rot = n.len > 0 ? 0 : strums[(n.player ? 4 : 0) + n.lane].angle + n.angle;
+    drawTex(n.skin->atlas.pages[0], &src, x, y, w, h, alpha, false, flipY, rot);
 }
 
 void Play::drawHud() {
@@ -971,16 +1043,21 @@ void Play::drawHud() {
     }
 }
 
-void Play::drawTouch() {
+void Play::drawTouchZones() {
     if (autoplay || !showTouch) return;
     float h = 140, y = GH - h;
     for (int i = 0; i < 4; i++) {
         SDL_Color c = LANE_COL[i];
         fillRect(i * 320.f, y, 320, h, c.r, c.g, c.b, held[i] ? 110 : 40);
         strokeRect(i * 320.f, y, 320, h, 2, 255, 255, 255, 70);
+        if (gSet.downscroll) continue;  // ahi abajo ya estan los receptores
         SDL_Rect src{i * 64, held[i] ? 128 : 0, 64, 64};
         drawTex(notesTex, &src, i * 320.f + 115, y + 25, 90, 90, held[i] ? 1.f : 0.7f);
     }
+}
+
+void Play::drawTouchButtons() {
+    if (autoplay || !showTouch) return;
     fillRect(GW - 100, 10, 90, 64, 0, 0, 0, 120);
     strokeRect(GW - 100, 10, 90, 64, 3, 255, 255, 255, 200);
     fillRect(GW - 72, 26, 14, 32, 255, 255, 255, 230);
@@ -1101,11 +1178,20 @@ void Play::drawObj(const LuaObj& o) {
     float px = X(left + lx), py = Y(top + ly), pw = dw * zoom, ph = dh * zoom;
     if (px > GW + 200 || py > GH + 200 || px + pw < -200 || py + ph < -200) return;
     if (o.graphic) {
-        fillRect(px, py, pw, ph, o.r, o.g, o.b, (Uint8)(255 * std::min(1.f, a)));
+        Uint8 ga = (Uint8)(255 * std::min(1.f, a));
+        if (o.blend == SDL_BLENDMODE_BLEND) fillRect(px, py, pw, ph, o.r, o.g, o.b, ga);
+        else {
+            SDL_SetRenderDrawBlendMode(gR, o.blend);
+            SDL_SetRenderDrawColor(gR, o.r, o.g, o.b, ga);
+            SDL_FRect rc{px, py, pw, ph};
+            SDL_RenderFillRectF(gR, &rc);
+        }
         return;
     }
     SDL_Rect src{f ? f->x : 0, f ? f->y : 0, f ? f->w : (tex ? tex->w : 0), f ? f->h : (tex ? tex->h : 0)};
+    if (tex && tex->t) SDL_SetTextureBlendMode(tex->t, o.blend);
     drawTex(tex, &src, px, py, pw, ph, a, flipX, flipY, o.angle, o.r, o.g, o.b);
+    if (tex && tex->t) SDL_SetTextureBlendMode(tex->t, SDL_BLENDMODE_BLEND);  // la textura se comparte
 }
 
 void Play::drawWorld() {
@@ -1128,6 +1214,11 @@ void Play::drawWorld() {
 }
 
 void Play::drawCameraFx(const Camera& c) {
+    if (c.fading) {
+        float k = c.fadeDur > 0 ? 1.f - std::max(0.f, c.fadeT) / c.fadeDur : 1.f;
+        float a = c.fadeIn ? 1.f - k : k;
+        if (a > 0.004f) fillRect(0, 0, GW, GH, c.fadeColor.r, c.fadeColor.g, c.fadeColor.b, (Uint8)(255 * std::min(1.f, a)));
+    }
     if (c.flashT > 0 && c.flashDur > 0)
         fillRect(0, 0, GW, GH, c.flash.r, c.flash.g, c.flash.b, (Uint8)(255 * std::min(1.f, c.flashT / c.flashDur)));
 }
@@ -1136,6 +1227,7 @@ void Play::draw() {
     drawWorld();
     drawCameraFx(cam[CAM_GAME]);
 
+    drawTouchZones();
     Camera& h = cam[CAM_HUD];
     auto hud = [&]() {
         for (const std::string& id : hudOrder) {
@@ -1171,7 +1263,7 @@ void Play::draw() {
     for (const std::string& id : otherOrder)
         if (LuaObj* o = obj(id)) drawObj(*o);
     drawCameraFx(cam[CAM_OTHER]);
-    drawTouch();
+    drawTouchButtons();
     float y = 90;
     for (auto& l : debugLines) {
         drawText(l.first.size() > 90 ? l.first.substr(0, 90) : l.first, 12, y, 1.3f, 255, 240, 160, std::min(1.f, l.second), 0);

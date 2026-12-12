@@ -28,12 +28,21 @@ struct SongInfo {
     int bpm = 100;
 };
 
+// textura propia para un tipo de nota (atlas Sparrow con nombres de Psych: "purple0", "purple hold piece"...)
+struct NoteSkin {
+    Atlas atlas;
+    const Frame* head[4] = {nullptr, nullptr, nullptr, nullptr};
+    const Frame* body[4] = {nullptr, nullptr, nullptr, nullptr};
+    const Frame* tail[4] = {nullptr, nullptr, nullptr, nullptr};
+};
+
 struct Note {
     double t = 0;
     int lane = 0;
     bool player = false;
     double len = 0;
     bool hit = false, miss = false, holding = false;
+    bool done = false;     // nota larga completada: ya no se dibuja
     // datos extra (Psych Engine)
     std::string type;
     bool ignore = false;   // no cuenta como fallo si no se toca
@@ -41,6 +50,8 @@ struct Note {
     bool gfNote = false;
     float hitHealth = -100.f, missHealth = -100.f;  // -100 = valor normal
     float alpha = 1.f, offsetX = 0.f, offsetY = 0.f;
+    float multSpeed = 1.f, angle = 0.f;
+    const NoteSkin* skin = nullptr;
 };
 
 struct Rating {
@@ -58,6 +69,9 @@ struct Camera {
     bool visible = true;
     float shakeT = 0, shakeI = 0;
     float flashT = 0, flashDur = 0;
+    float fadeT = 0, fadeDur = 0;  // cameraFade
+    bool fading = false, fadeIn = false;
+    SDL_Color fadeColor{0, 0, 0, 255};
     SDL_Color flash{255, 255, 255, 255};
     void shake(float intensity, float dur) { shakeI = intensity; shakeT = dur; }
 };
@@ -87,6 +101,7 @@ struct LuaObj {
     bool visible = true, flipX = false, flipY = false, added = false;
     int cam = CAM_GAME;
     Uint8 r = 255, g = 255, b = 255;
+    SDL_BlendMode blend = SDL_BLENDMODE_BLEND;
     // imagen
     Tex* tex = nullptr;
     bool graphic = false;  // rectangulo de color (makeGraphic)
@@ -116,6 +131,8 @@ struct Tween {
     double dur = 1, t = 0;
     std::string ease;
     bool isColor = false;
+    bool notify = true;       // false en las propiedades extra de startTween (un solo aviso)
+    std::string onComplete;   // funcion de startTween
     int noteStrum = -1;
 };
 struct LuaTimer {
@@ -174,6 +191,8 @@ struct Play {
     Uint64 frameStart = 0;
     bool autoplay = false;
     float countdownShow = 0;
+    float resumeGrace = 0;  // tras la pausa hay un margen para volver a pulsar las notas largas
+    bool pausedDownscroll = false;
     int countdownSprite = -1;
     double lastNoteEnd = 0;
     bool finished = false;  // pide pasar a resultados
@@ -203,6 +222,11 @@ struct Play {
     int gfSpeed = 1;
     double speedFrom = 1, speedTo = 1, speedT = 0, speedDur = 0;
     std::vector<std::pair<std::string, float>> debugLines;
+    std::map<std::string, std::unique_ptr<NoteSkin>> noteSkins;
+    std::map<std::string, int> sounds;  // tag -> id de sonido
+    size_t spawnIndex = 0;              // siguiente nota para onSpawnNote
+    const NoteSkin* noteSkin(const std::string& image);  // nullptr si no existe
+    float scrollDist(const Note& n, double t) const { return (float)((t - songPos) * pxPerMs * n.multSpeed); }
 
     Play();
     ~Play();
@@ -248,8 +272,10 @@ private:
     void placeCharacter(Character& c, int which);
     void drawStrum(int idx);
     void drawNotes();
+    void drawSkinNote(const Note& n, const Frame* f, float x, float y, float w, float h, float alpha, bool flipY);
     void drawHud();
-    void drawTouch();
+    void drawTouchZones();
+    void drawTouchButtons();
     void drawWorld();
     void drawObj(const LuaObj& o);
     void drawLayer(Tex* t, float scroll);

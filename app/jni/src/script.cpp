@@ -197,7 +197,19 @@ static bool noteProp(Play& p, Note& n, const std::string& k, const LVal* set, LV
     RW("offsetX", n.offsetX)
     RW("offsetY", n.offsetY)
     RWB("wasGoodHit", n.hit)
-    (void)p;
+    RW("multSpeed", n.multSpeed)
+    RW("angle", n.angle)
+    if (k == "texture") {
+        if (set) {
+            n.skin = p.noteSkin(set->s);
+            if (!n.skin && !set->s.empty()) p.debugPrint("textura de nota no encontrada: images/" + set->s + " (.png y .xml)");
+        } else out = LVal("");
+        return true;
+    }
+    // efectos visuales de Psych que este motor no tiene: se aceptan sin avisar
+    if (k.rfind("noteSplash", 0) == 0 || k.rfind("rgbShader", 0) == 0 || k == "copyX" || k == "copyY" || k == "copyAlpha" ||
+        k == "lowPriority" || k == "hitCausesMiss" || k == "offsetAngle")
+        return true;
     return false;
 }
 
@@ -231,6 +243,14 @@ static bool charProp(Play& p, Character& c, bool group, const std::string& k, co
     RW("alpha", c.alpha)
     RWB("visible", c.visible)
     RWB("flipX", c.flipX)
+    RW("angle", c.angle)
+    if (k == "color") {
+        if (set) {
+            uint32_t v = set->type == LVal::STR ? parseColor(set->s) : (uint32_t)(long long)set->n;
+            c.tintR = v >> 16, c.tintG = v >> 8, c.tintB = v;
+        } else out = LVal((double)(0xFF000000u | (c.tintR << 16) | (c.tintG << 8) | c.tintB));
+        return true;
+    }
     RW("scrollFactor.x", c.scrollFactor)
     RW("scrollFactor.y", c.scrollFactor)
     if (k == "scale.x" || k == "scale.y") {
@@ -313,7 +333,17 @@ static bool objProp(Play&, LuaObj& o, const std::string& k, const LVal* set, LVa
 }
 
 // lee (set == nullptr) o escribe una propiedad "objeto.campo". false si no existe.
+static bool groupProperty(Play&, const std::string&, int, const std::string&, const LVal*, LVal&);
+
 static bool property(Play& p, const std::string& path, const LVal* set, LVal& out) {
+    size_t br = path.find('[');
+    if (br != std::string::npos) {  // grupo.members[i].campo o grupo[i].campo
+        size_t end = path.find("].", br);
+        std::string group = path.substr(0, br);
+        if (group.size() > 8 && group.compare(group.size() - 8, 8, ".members") == 0) group.erase(group.size() - 8);
+        if (end == std::string::npos) return false;
+        return groupProperty(p, group, atoi(path.c_str() + br + 1), path.substr(end + 2), set, out);
+    }
     size_t dot = path.find('.');
     std::string head = path.substr(0, dot), k = dot == std::string::npos ? "" : path.substr(dot + 1);
     if (LuaObj* o = p.obj(head)) return objProp(p, *o, k, set, out);
@@ -324,6 +354,8 @@ static bool property(Play& p, const std::string& path, const LVal* set, LVal& ou
         RW("alpha", c.alpha)
         RW("angle", c.angle)
         RWB("visible", c.visible)
+        RW("scroll.x", p.scrollX)
+        RW("scroll.y", p.scrollY)
         return false;
     }
     if (head == "camFollow" || head == "camFollowPos") {
@@ -845,8 +877,9 @@ LUAFN(doTweenColor) {
     t.to = (c.r << 16) | (c.g << 8) | c.b;
     t.dur = argN(L, 4, 1);
     t.ease = argS(L, 5, "linear");
-    if (LuaObj* o = P(L).obj(t.obj)) {
-        t.from = (o->r << 16) | (o->g << 8) | o->b;
+    LVal cur;
+    if (property(P(L), t.obj + ".color", nullptr, cur)) {
+        t.from = (uint32_t)(long long)toNum(cur) & 0xFFFFFF;
         addTween(P(L), t);
     }
     return 0;
@@ -1002,18 +1035,247 @@ LUAFN(getMouseY) {
 
 // ---- sonido e imagenes
 static std::map<std::string, Pcm*> gSounds;  // cache: el mezclador puede seguir leyendolos
-LUAFN(playSound) {
-    std::string n = argS(L, 1);
-    std::string path = modFind("sounds/" + n + ".ogg");
+static Pcm* loadSound(lua_State* L, const std::string& n, const char* dir) {
+    std::string path = modFind(std::string(dir) + "/" + n + ".ogg");
+    if (path.empty()) path = modFind("sounds/" + n + ".ogg");
     bool wav = false;
     if (path.empty()) path = "assets/sfx/" + n + ".wav", wav = true;
-    if (!audioOk()) return 0;
+    if (!audioOk()) return nullptr;
     auto it = gSounds.find(path);
     if (it == gSounds.end()) it = gSounds.emplace(path, wav ? audioLoadWav(path) : audioLoadOgg(path)).first;
-    if (it->second) audioPlaySfx(it->second, (float)std::max(0.0, std::min(1.0, argN(L, 2, 1))));
-    else S(L).report("snd:" + n, "sonido no encontrado: sounds/" + n + ".ogg");
+    if (!it->second) S(L).report("snd:" + n, "sonido no encontrado: " + std::string(dir) + "/" + n + ".ogg");
+    return it->second;
+}
+static float volArg(lua_State* L, int i, double def = 1) { return (float)std::max(0.0, std::min(1.0, argN(L, i, def))); }
+static const char* MUSIC = "__music";
+static std::string soundTag(lua_State* L) {
+    std::string t = argS(L, 1);
+    return t.empty() ? MUSIC : t;
+}
+static int soundId(lua_State* L) {
+    auto it = P(L).sounds.find(soundTag(L));
+    return it == P(L).sounds.end() ? 0 : it->second;
+}
+static void startSound(Play& p, const std::string& tag, Pcm* pcm, float vol, bool loop) {
+    auto it = p.sounds.find(tag);
+    if (it != p.sounds.end()) audioSoundStop(it->second), p.sounds.erase(it);
+    int id = audioSoundPlay(pcm, vol, loop);
+    if (id) p.sounds[tag] = id;
+}
+LUAFN(playSound) {
+    std::string n = argS(L, 1), tag = argS(L, 3);
+    Pcm* pcm = loadSound(L, n, "sounds");
+    if (!pcm) return 0;
+    if (tag.empty()) audioPlaySfx(pcm, volArg(L, 2));
+    else startSound(P(L), tag, pcm, volArg(L, 2), argB(L, 4));
     return 0;
 }
+LUAFN(playMusic) {
+    if (Pcm* pcm = loadSound(L, argS(L, 1), "music")) startSound(P(L), MUSIC, pcm, volArg(L, 2), argB(L, 3));
+    return 0;
+}
+LUAFN(precacheSound) {
+    loadSound(L, argS(L, 1), "sounds");
+    return 0;
+}
+LUAFN(precacheMusic) {
+    loadSound(L, argS(L, 1), "music");
+    return 0;
+}
+LUAFN(stopSound) {
+    audioSoundStop(soundId(L));
+    P(L).sounds.erase(soundTag(L));
+    return 0;
+}
+LUAFN(pauseSound) { audioSoundPause(soundId(L), true); return 0; }
+LUAFN(resumeSound) { audioSoundPause(soundId(L), false); return 0; }
+LUAFN(soundFadeIn) {
+    audioSoundFade(soundId(L), argN(L, 2, 1), volArg(L, 3, 0), volArg(L, 4, 1));
+    return 0;
+}
+LUAFN(soundFadeOut) {
+    int id = soundId(L);
+    audioSoundFade(id, argN(L, 2, 1), audioSoundGetVolume(id), volArg(L, 3, 0));
+    return 0;
+}
+LUAFN(soundFadeCancel) {
+    int id = soundId(L);
+    audioSoundSetVolume(id, audioSoundGetVolume(id));
+    return 0;
+}
+LUAFN(setSoundVolume) { audioSoundSetVolume(soundId(L), volArg(L, 2)); return 0; }
+LUAFN(getSoundVolume) { lua_pushnumber(L, audioSoundGetVolume(soundId(L))); return 1; }
+LUAFN(setSoundTime) { audioSoundSetTime(soundId(L), argN(L, 2)); return 0; }
+LUAFN(getSoundTime) { lua_pushnumber(L, audioSoundGetTime(soundId(L))); return 1; }
+LUAFN(luaSoundExists) { lua_pushboolean(L, P(L).sounds.count(argS(L, 1)) > 0); return 1; }
+
+// ---- varios scripts hablando entre si
+static std::vector<LVal> tableArgs(lua_State* L, int i) {
+    std::vector<LVal> a;
+    if (lua_istable(L, i))
+        for (lua_Integer k = 1; k <= (lua_Integer)lua_rawlen(L, i) && k <= 16; k++) {
+            lua_rawgeti(L, i, k);
+            a.push_back(toVal(L, -1));
+            lua_pop(L, 1);
+        }
+    return a;
+}
+LUAFN(callOnLuas) {
+    bool skipSelf = argB(L, 4, true);
+    S(L).host->callOthers(skipSelf ? &S(L) : nullptr, argS(L, 1), tableArgs(L, 2));
+    return 0;
+}
+LUAFN(callScript) {
+    Script* s = S(L).host->find(argS(L, 1));
+    if (!s) return 0;
+    push(L, S(L).host->callOne(*s, argS(L, 2), tableArgs(L, 3)));
+    return 1;
+}
+LUAFN(setOnLuas) {
+    S(L).host->setGlobal(argS(L, 1), toVal(L, 2));
+    return 0;
+}
+LUAFN(getGlobalFromScript) {
+    Script* s = S(L).host->find(argS(L, 1));
+    push(L, s ? S(L).host->getFrom(*s, argS(L, 2)) : LVal());
+    return 1;
+}
+LUAFN(setGlobalFromScript) {
+    if (Script* s = S(L).host->find(argS(L, 1))) S(L).host->setIn(*s, argS(L, 2), toVal(L, 3));
+    return 0;
+}
+LUAFN(isRunning) {
+    lua_pushboolean(L, S(L).host->find(argS(L, 1)) != nullptr);
+    return 1;
+}
+LUAFN(removeLuaScript) {
+    if (Script* s = S(L).host->find(argS(L, 1))) s->closed = true;
+    return 0;
+}
+
+// ---- tweens de varias propiedades, efectos y archivos
+LUAFN(startTween) {
+    std::string tag = argS(L, 1), vars = argS(L, 2);
+    if (!lua_istable(L, 3)) return 0;
+    Tween base;
+    base.tag = tag;
+    base.obj = vars;
+    base.dur = std::max(0.001, argN(L, 4, 1));
+    base.ease = "linear";
+    if (lua_istable(L, 5)) {
+        lua_getfield(L, 5, "ease");
+        base.ease = argS(L, -1, "linear");
+        lua_getfield(L, 5, "onComplete");
+        base.onComplete = argS(L, -1);
+        lua_pop(L, 2);
+    }
+    cancelTweenTag(P(L), tag);
+    bool first = true;
+    lua_pushnil(L);
+    while (lua_next(L, 3)) {
+        if (lua_type(L, -2) == LUA_TSTRING) {
+            Tween t = base;
+            t.prop = lua_tostring(L, -2);
+            t.to = argN(L, -1);
+            LVal cur;
+            if (property(P(L), vars + "." + t.prop, nullptr, cur) && P(L).tweens.size() < 1024) {
+                t.from = toNum(cur);
+                t.notify = first;
+                first = false;
+                P(L).tweens.push_back(t);
+            } else S(L).report("tween:" + vars + t.prop, "tween no soportado: " + vars + "." + t.prop);
+        }
+        lua_pop(L, 1);
+    }
+    return 0;
+}
+LUAFN(cameraFade) {
+    Camera& c = P(L).cam[camOf(argS(L, 1, "game"))];
+    if (c.fading && !argB(L, 4) && c.fadeT > 0) return 0;
+    c.fadeColor = argColor(L, 2);
+    c.fadeDur = c.fadeT = (float)std::max(0.001, argN(L, 3, 1));
+    c.fadeIn = argB(L, 5);
+    c.fading = true;
+    return 0;
+}
+LUAFN(setBlendMode) {
+    if (LuaObj* o = P(L).obj(argS(L, 1))) {
+        std::string m = lower(argS(L, 2, "normal"));
+        o->blend = m == "add" || m == "screen" ? SDL_BLENDMODE_ADD : m == "multiply" ? SDL_BLENDMODE_MOD : SDL_BLENDMODE_BLEND;
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    lua_pushboolean(L, 0);
+    return 1;
+}
+LUAFN(loadGraphic) {
+    std::string img = argS(L, 2);
+    if (LuaObj* o = P(L).obj(argS(L, 1))) {
+        std::string path = findImage(img, ".png");
+        Tex* t = path.empty() ? nullptr : getTex(path);
+        if (!t) {
+            S(L).report("img:" + img, "imagen no encontrada: images/" + img + ".png");
+            return 0;
+        }
+        o->tex = t, o->w = (float)t->w, o->h = (float)t->h;
+        o->graphic = false;
+        o->atlas.reset();
+        o->anims.clear();
+        o->cur.clear();
+    }
+    return 0;
+}
+LUAFN(loadFrames) {
+    std::string img = argS(L, 2);
+    if (LuaObj* o = P(L).obj(argS(L, 1))) {
+        std::string png = findImage(img, ".png"), xml = findImage(img, ".xml");
+        std::unique_ptr<Atlas> a(new Atlas());
+        if (png.empty() || xml.empty() || !a->load(xml, png, 1)) {
+            S(L).report("img:" + img, "atlas no encontrado: images/" + img);
+            return 0;
+        }
+        o->anims.clear();  // apuntaban al atlas anterior
+        o->cur.clear();
+        o->graphic = false;
+        o->atlas = std::move(a);
+    }
+    return 0;
+}
+LUAFN(setHealthBarColors) {
+    std::string l = argS(L, 1), r = argS(L, 2);
+    if (!l.empty()) P(L).opp.color = argColor(L, 1);
+    if (!r.empty()) P(L).bf.color = argColor(L, 2);
+    return 0;
+}
+static bool boundsOf(Play& p, const std::string& tag, float& x, float& y, float& w, float& h) {
+    if (LuaObj* o = p.obj(tag)) {
+        objSize(*o, w, h);
+        w *= std::fabs(o->scaleX), h *= std::fabs(o->scaleY);
+        x = o->x, y = o->y;
+        return true;
+    }
+    if (Character* c = charOf(p, tag)) {
+        x = c->ax - c->refW / 2, y = c->ay - c->refH, w = c->refW, h = c->refH;
+        return true;
+    }
+    return false;
+}
+LUAFN(objectsOverlap) {
+    float ax, ay, aw, ah, bx, by, bw, bh;
+    bool ok = boundsOf(P(L), argS(L, 1), ax, ay, aw, ah) && boundsOf(P(L), argS(L, 2), bx, by, bw, bh);
+    lua_pushboolean(L, ok && ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah);
+    return 1;
+}
+LUAFN(getTextFromFile) {
+    std::string path = modFind(argS(L, 1));  // solo dentro de los mods (modFind rechaza "..")
+    std::vector<uint8_t> d;
+    if (!path.empty()) d = readFile(path);
+    if (path.empty() || d.size() > 1024 * 1024) lua_pushnil(L);
+    else lua_pushlstring(L, (const char*)d.data(), d.size());
+    return 1;
+}
+// cosas sin equivalente que no cambian la jugabilidad: se ignoran sin avisar
+LUAFN(ignored) { return 0; }
 LUAFN(precacheImage) {
     std::string path = findImage(argS(L, 1), ".png");
     if (!path.empty()) getTex(path);
@@ -1100,13 +1362,78 @@ LUAFN(stringSplit) {
     return 1;
 }
 
-// datos guardados (viven mientras la app este abierta)
+// datos guardados: se escriben en luasave.json (flushSaveData o al salir de la cancion)
 static std::map<std::string, LVal> gSaveData;
+static bool gSaveLoaded = false, gSaveDirty = false;
+
+static std::string savePath() {
+    char* p = SDL_GetPrefPath("FNF", "FNFMobile");
+    std::string s = p ? std::string(p) + "luasave.json" : "luasave.json";
+    if (p) SDL_free(p);
+    return s;
+}
+static void loadSave() {
+    if (gSaveLoaded) return;
+    gSaveLoaded = true;
+    std::vector<uint8_t> d = readFile(savePath());
+    nlohmann::json j = nlohmann::json::parse(d.begin(), d.end(), nullptr, false);
+    if (!j.is_object()) return;
+    for (auto& it : j.items()) {
+        if (it.value().is_number()) gSaveData[it.key()] = LVal(it.value().get<double>());
+        else if (it.value().is_boolean()) gSaveData[it.key()] = LVal(it.value().get<bool>());
+        else if (it.value().is_string()) gSaveData[it.key()] = LVal(it.value().get<std::string>());
+    }
+}
+static void flushSave() {
+    if (!gSaveDirty) return;
+    nlohmann::json j = nlohmann::json::object();
+    for (auto& it : gSaveData) {
+        if (it.second.type == LVal::NUM) j[it.first] = it.second.n;
+        else if (it.second.type == LVal::BOOL) j[it.first] = it.second.b;
+        else if (it.second.type == LVal::STR) j[it.first] = it.second.s;
+    }
+    // texto que no sea UTF-8 valido se sustituye en vez de lanzar un error
+    std::string text = j.dump(1, ' ', false, nlohmann::json::error_handler_t::replace);
+    if (FILE* f = fopen(savePath().c_str(), "w")) {
+        fwrite(text.data(), 1, text.size(), f);
+        fclose(f);
+        gSaveDirty = false;
+    }
+}
+Scripts::~Scripts() { flushSave(); }
+
+LUAFN(initSaveData) {
+    loadSave();
+    return 0;
+}
+LUAFN(flushSaveData) {
+    flushSave();
+    return 0;
+}
+LUAFN(eraseSaveData) {
+    loadSave();
+    std::string prefix = argS(L, 1) + "/";
+    for (auto it = gSaveData.begin(); it != gSaveData.end();)
+        if (it->first.rfind(prefix, 0) == 0) it = gSaveData.erase(it), gSaveDirty = true;
+        else ++it;
+    return 0;
+}
 LUAFN(setDataFromSave) {
-    gSaveData[argS(L, 1) + "/" + argS(L, 2)] = toVal(L, 3);
+    loadSave();
+    std::string key = argS(L, 1) + "/" + argS(L, 2);
+    LVal v = toVal(L, 3);
+    size_t total = key.size() + v.s.size();
+    for (auto& it : gSaveData) total += it.first.size() + it.second.s.size() + 8;
+    if (total > 256 * 1024) {
+        S(L).report("save", "datos guardados llenos (256 KB)");
+        return 0;
+    }
+    gSaveData[key] = v;
+    gSaveDirty = true;
     return 0;
 }
 LUAFN(getDataFromSave) {
+    loadSave();
     auto it = gSaveData.find(argS(L, 1) + "/" + argS(L, 2));
     if (it != gSaveData.end()) push(L, it->second);
     else if (lua_gettop(L) >= 3) lua_pushvalue(L, 3);
@@ -1143,17 +1470,19 @@ static const luaL_Reg API[] = {
     {"mousePressed", l_mouseClicked}, REG(getMouseX), REG(getMouseY), REG(playSound), REG(precacheImage), REG(getRandomInt),
     REG(getRandomFloat), REG(getRandomBool), REG(getColorFromHex), {"FlxColor", l_getColorFromHex}, {"getColorFromString", l_getColorFromHex},
     REG(debugPrint), {"close", l_closeScript}, REG(addLuaScript), REG(checkFileExists), REG(stringStartsWith),
-    REG(stringEndsWith), REG(stringTrim), REG(stringSplit), REG(setDataFromSave), REG(getDataFromSave), {nullptr, nullptr}};
+    REG(stringEndsWith), REG(stringTrim), REG(stringSplit), REG(setDataFromSave), REG(getDataFromSave), REG(initSaveData),
+    REG(flushSaveData), REG(eraseSaveData), REG(playMusic), REG(precacheSound), REG(precacheMusic), REG(stopSound),
+    REG(pauseSound), REG(resumeSound), REG(soundFadeIn), REG(soundFadeOut), REG(soundFadeCancel), REG(setSoundVolume),
+    REG(getSoundVolume), REG(setSoundTime), REG(getSoundTime), REG(luaSoundExists), REG(callOnLuas), REG(callScript),
+    REG(setOnLuas), REG(getGlobalFromScript), REG(setGlobalFromScript), REG(isRunning), REG(removeLuaScript), REG(startTween),
+    REG(cameraFade), REG(setBlendMode), REG(loadGraphic), REG(loadFrames), REG(setHealthBarColors), REG(objectsOverlap),
+    REG(getTextFromFile), {"setTextFont", l_ignored}, {"setTextItalic", l_ignored}, {"setTextAutoSize", l_ignored},
+    {"addCharacterToList", l_ignored}, {"setTimeBarColors", l_ignored}, {nullptr, nullptr}};
 
 static const char* UNSUPPORTED[] = {
     "runHaxeCode", "addHaxeLibrary", "runHaxeFunction", "initLuaShader", "setSpriteShader", "setShaderFloat", "setShaderInt",
-    "setShaderBool", "setShaderFloatArray", "getShaderFloat", "removeSpriteShader", "setBlendMode", "cameraFade", "startVideo",
-    "startDialogue", "playMusic", "stopSound", "pauseSound", "resumeSound", "soundFadeIn", "soundFadeOut", "soundFadeCancel",
-    "setSoundVolume", "getSoundVolume", "setSoundTime", "getSoundTime", "precacheSound", "precacheMusic", "addCharacterToList",
-    "setTextFont", "setTextItalic", "setTextAutoSize", "initSaveData", "flushSaveData", "eraseSaveData", "saveFile", "deleteFile",
-    "getTextFromFile", "loadGraphic", "loadFrames", "startTween", "doTweenNum", "loadSong", "setRatingPercent", "setRatingName",
-    "setRatingFC", "addCameraZoom", "setTimeBarColors", "setHealthBarColors", "objectsOverlap", "getPixelColor",
-    "isRunning", "removeLuaScript", "callOnLuas", "callScript", "setOnLuas", "getGlobalFromScript", "setGlobalFromScript",
+    "setShaderBool", "setShaderFloatArray", "getShaderFloat", "removeSpriteShader", "startVideo", "startDialogue", "saveFile",
+    "deleteFile", "doTweenNum", "loadSong", "setRatingPercent", "setRatingName", "setRatingFC", "addCameraZoom", "getPixelColor",
     "removeFromGroup", "addToGroup", "createInstance", "addInstance", "instanceArg", "callMethod", "callMethodFromClass"};
 
 // compatibilidad con LuaJIT (Lua 5.1), que es lo que usa Psych Engine
@@ -1344,7 +1673,7 @@ void Scripts::frameStart(float) {
 }
 
 void Scripts::updateTweens(float dt) {
-    std::vector<std::string> done;
+    std::vector<std::pair<std::string, std::string>> done;  // tag, onComplete
     for (size_t i = 0; i < play.tweens.size();) {
         Tween& t = play.tweens[i];
         t.t += dt;
@@ -1352,22 +1681,24 @@ void Scripts::updateTweens(float dt) {
         double e = ease(t.ease, k);
         LVal out;
         if (t.isColor) {
-            if (LuaObj* o = play.obj(t.obj)) {
-                uint32_t a = (uint32_t)t.from, b = (uint32_t)t.to;
-                auto mix = [&](int sh) { return (Uint8)std::max(0.0, std::min(255.0, ((a >> sh) & 255) * (1 - e) + ((b >> sh) & 255) * e)); };
-                o->r = mix(16), o->g = mix(8), o->b = mix(0);
-            }
+            uint32_t a = (uint32_t)t.from, b = (uint32_t)t.to;
+            auto mix = [&](int sh) { return (uint32_t)std::max(0.0, std::min(255.0, ((a >> sh) & 255) * (1 - e) + ((b >> sh) & 255) * e)); };
+            LVal v((double)((mix(16) << 16) | (mix(8) << 8) | mix(0)));
+            property(play, t.obj + ".color", &v, out);
         } else {
             LVal v(t.from + (t.to - t.from) * e);
             if (t.noteStrum >= 0) strumProp(play, t.noteStrum, t.prop, &v, out);
             else property(play, t.obj + "." + t.prop, &v, out);
         }
         if (k >= 1.0) {
-            done.push_back(t.tag);
+            if (t.notify) done.push_back({t.tag, t.onComplete});
             play.tweens.erase(play.tweens.begin() + i);
         } else i++;
     }
-    for (auto& tag : done) call("onTweenCompleted", {tag});
+    for (auto& d : done) {
+        if (!d.second.empty()) call(d.second, {d.first});
+        call("onTweenCompleted", {d.first});
+    }
 }
 
 void Scripts::loadForSong() {
@@ -1451,4 +1782,53 @@ void Scripts::loadForSong() {
         addDir(m.root, "data/" + slug);
         addDir(m.root, "songs/" + slug);
     }
+}
+
+// ================================================================ llamadas entre scripts
+Script* Scripts::find(const std::string& name) {
+    std::string n = lower(name);
+    if (n.size() < 4 || n.compare(n.size() - 4, 4, ".lua") != 0) n += ".lua";
+    for (auto& s : list) {
+        if (s->closed) continue;
+        std::string p = lower(s->path);
+        if (p == n || (p.size() > n.size() && p.compare(p.size() - n.size(), n.size(), n) == 0 && p[p.size() - n.size() - 1] == '/'))
+            return s.get();
+    }
+    return nullptr;
+}
+
+LVal Scripts::callOne(Script& s, const std::string& fn, const std::vector<LVal>& args) {
+    LVal ret;
+    if (s.closed || depth >= 8) return ret;
+    lua_State* L = s.L;
+    rawGetGlobal(L, fn.c_str());
+    if (!lua_isfunction(L, -1)) {
+        lua_pop(L, 1);
+        return ret;
+    }
+    depth++;
+    for (const LVal& a : args) push(L, a);
+    if (depth == 1) armBudget(L);
+    if (protectedCall(s, (int)args.size(), 1) != LUA_OK) {
+        const char* e = lua_tostring(L, -1);
+        s.report("err:" + fn, fn + ": " + (e ? e : "error"));
+    } else ret = toVal(L, -1);
+    lua_pop(L, 1);
+    depth--;
+    return ret;
+}
+
+void Scripts::callOthers(const Script* self, const std::string& fn, const std::vector<LVal>& args) {
+    size_t n = list.size();
+    for (size_t i = 0; i < n; i++)
+        if (list[i].get() != self) callOne(*list[i], fn, args);
+}
+
+void Scripts::setIn(Script& s, const std::string& name, const LVal& v) { rawSetGlobal(s.L, name.c_str(), v); }
+
+LVal Scripts::getFrom(Script& s, const std::string& name) {
+    rawGetGlobal(s.L, name.c_str());
+    LVal v = toVal(s.L, -1);
+    lua_pop(s.L, 1);
+    return v;
 }

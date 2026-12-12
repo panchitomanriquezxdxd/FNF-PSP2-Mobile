@@ -31,6 +31,8 @@ struct Character {
     bool ok = false;
     bool visible = true;
     float alpha = 1.f;
+    float angle = 0.f;
+    Uint8 tintR = 255, tintG = 255, tintB = 255;
     float scrollFactor = 1.f;
     float posX = 0, posY = 0, camX = 0, camY = 0;  // "position" y "camera_position" (Psych)
     float special = 0.f;  // segundos restantes de una animacion especial (hey, etc.)

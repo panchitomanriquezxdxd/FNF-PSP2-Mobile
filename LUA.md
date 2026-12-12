@@ -27,7 +27,8 @@ Prueba rapida: comprime `ejemplos/EjemploLua` en un `.zip`, importalo desde **MO
 `onSectionHit`, `onMoveCamera(quien)`, `onPause`, `onResume`, `onGameOver`, `onGameOverStart`,
 `goodNoteHit(id, dir, tipo, sostenida)`, `opponentNoteHit(...)`, `noteMiss(...)`, `noteMissPress(dir)`,
 `onGhostTap(dir)`, `onKeyPress(dir)`, `onKeyRelease(dir)`, `onEvent(nombre, v1, v2, tiempo)`,
-`onEventPushed(...)`, `onTweenCompleted(tag)`, `onTimerCompleted(tag, hechas, quedan)`, `onRecalculateRating`.
+`onEventPushed(...)`, `onSpawnNote(id, dir, tipo, sostenida, tiempo)`, `onSoundFinished(tag)`,
+`onTweenCompleted(tag)`, `onTimerCompleted(tag, hechas, quedan)`, `onRecalculateRating`.
 
 `return Function_Stop` funciona en `onStartCountdown`, `onEndSong`, `onPause` y `onGameOver`.
 
@@ -43,18 +44,34 @@ Prueba rapida: comprime `ejemplos/EjemploLua` en un `.zip`, importalo desde **MO
   `setTextWidth`, `setTextColor`, `setTextAlignment`, `setTextBorder` (fuente del juego, solo ASCII).
 - **Tweens y timers:** `doTweenX/Y/Alpha/Angle/Zoom/Color`, `noteTweenX/Y/Alpha/Angle`, `cancelTween`,
   `runTimer`, `cancelTimer`.
+- **Mas tweens y efectos:** `startTween` (varias propiedades, `ease` y `onComplete`), `cameraFade`,
+  `setBlendMode` (`add`, `multiply`), `loadGraphic`, `loadFrames`, `setHealthBarColors`, `objectsOverlap`.
+- **Sonido con tags:** `playSound(nombre, volumen, tag, bucle)`, `playMusic` (`music/*.ogg`), `stopSound`,
+  `pauseSound`, `resumeSound`, `soundFadeIn/Out/Cancel`, `set/getSoundVolume`, `set/getSoundTime`,
+  `luaSoundExists`, `precacheSound`, `precacheMusic`. Todos los archivos en `.ogg`.
+- **Entre scripts:** `callOnLuas`, `callScript`, `setOnLuas`, `getGlobalFromScript`, `setGlobalFromScript`,
+  `isRunning`, `removeLuaScript`.
 - **Camara y juego:** `cameraShake`, `cameraFlash`, `cameraSetTarget`, `triggerEvent`, `startCountdown`,
   `endSong`, `exitSong`, `restartSong`, `characterPlayAnim`, `characterDance`, salud, puntos, fallos.
 - **Entrada:** `keyPressed`, `keyJustPressed`, `keyReleased`, `keyboardJustPressed`, `mouseClicked`.
 - **Varios:** `playSound` (`sounds/*.ogg`), `precacheImage`, `getRandomInt/Float/Bool`, `getColorFromHex`,
-  `debugPrint`, `addLuaScript`, `close`, `checkFileExists`, `stringSplit/Trim/StartsWith/EndsWith`,
-  `getDataFromSave`, `setDataFromSave` (solo mientras la app esta abierta).
+  `debugPrint`, `addLuaScript`, `close`, `checkFileExists`, `getTextFromFile` (solo archivos de mods),
+  `stringSplit/Trim/StartsWith/EndsWith`.
+- **Datos guardados:** `initSaveData`, `setDataFromSave`, `getDataFromSave`, `flushSaveData`, `eraseSaveData`.
+  Se conservan al cerrar el juego (maximo 256 KB).
 
 ## Eventos del chart incluidos
 
 `Hey!`, `Set GF Speed`, `Add Camera Zoom`, `Play Animation`, `Screen Shake`, `Change Scroll Speed`,
 `Change Character`, `Camera Follow Pos`. Tipos de nota: `Alt Animation`, `Hey!`, `GF Sing`, `No Animation`,
 `Hurt Note`.
+
+## Texturas de nota propias
+
+En un tipo de nota se puede usar `setPropertyFromGroup('unspawnNotes', i, 'texture', 'misNotas')`, que carga
+`images/misNotas.png` + `.xml` (atlas Sparrow con los nombres de Psych: `purple0`, `blue0`, `green0`, `red0`,
+`purple hold piece`, `purple hold end`, etc.). Tambien valen `multSpeed` y `angle` por nota.
+No afecta a los receptores.
 
 ## Barra espaciadora (mecanicas de esquivar)
 
@@ -72,5 +89,5 @@ de Lua usan coordenadas de pantalla (1280x720).
   `string.format('%d', ...)`, pero una division puede imprimirse como `2.0` en vez de `2`.
 - Por seguridad no existen `io`, `os.execute`, `require`, `dofile` ni `load`.
 - Un bucle infinito o un consumo excesivo de memoria detiene la llamada con un error.
-- Sin soporte: HScript (`runHaxeCode`), shaders, video, dialogos, `startTween`, reflexion (`callMethod`...),
-  texturas de nota personalizadas, fuentes propias.
+- Sin soporte: HScript (`runHaxeCode`), shaders, video, dialogos, reflexion (`callMethod`...), `loadSong`,
+  `saveFile`/`deleteFile`, texturas de receptores y salpicaduras de nota. `setTextFont` se ignora.
