@@ -5,9 +5,18 @@ no se puede recompilar para ARM. Este proyecto es un **motor nuevo en C++/SDL2**
 ISO (sprites, atlas Sparrow, charts JSON, OGG) y corre en Android **armeabi-v7a** y **arm64-v8a**.
 
 ## Controles
-- **Tactil**: la pantalla esta dividida en 4 columnas (izq / abajo / arriba / der). Toca y manten para sostenidos.
-  Boton de pausa arriba a la derecha. Multitouch soportado.
-- Teclado: D F J K o flechas. Gamepad: D-pad / X A Y B. Atras (Android) = pausa.
+| Accion | Tactil | Teclado (por defecto) | Mando |
+|---|---|---|---|
+| Notas | 4 columnas inferiores | D F J K y flechas | Cruceta, X A Y B, LB LT RT RB, sticks |
+| Pausa | Boton arriba a la derecha | Esc / Enter | START |
+| Menus | Tocar | Flechas o WASD, Enter, Esc | Cruceta o stick, A, B |
+| Opciones / Mods | Botones | O / M | Y / X |
+| Reiniciar | Menu de pausa | R | Menu de pausa |
+
+- Las teclas y botones de las notas se cambian en **OPCIONES -> CONTROLES**.
+- Al usar teclado o mando se ocultan los botones tactiles; vuelven al tocar la pantalla.
+- Si el mando se desconecta en plena cancion, el juego se pone en pausa.
+- El gesto "atras" de Android pausa la partida o vuelve al menu anterior.
 - Opciones: offset de audio (si las notas llegan antes que la musica, sube el valor), downscroll, ghost tap.
 
 ## Compilar los APK
@@ -50,8 +59,10 @@ Stage propio (`stages/<nombre>.json`; rutas relativas a `images/`, posiciones = 
 ```
 Si el stage no existe se usa uno del juego base (`spooky`, `rooftop`, `carlos` o el teatro por defecto).
 
-**Limitaciones**: solo audio `.ogg` (no mp3/wav); no hay scripts Lua/HScript ni eventos del chart; los personajes
-deben usar atlas Sparrow (`.xml`), no Adobe Animate (`Animation.json`); las notas especiales se tratan como normales.
+**Scripts Lua y eventos del chart**: ver [LUA.md](LUA.md).
+
+**Limitaciones**: solo audio `.ogg` (no mp3/wav); no hay HScript; los personajes deben usar atlas Sparrow (`.xml`),
+no Adobe Animate (`Animation.json`); la API Lua es un subconjunto de la de Psych Engine.
 
 ## Assets
 `app/src/main/assets` se extrajo con `tools/extract_iso.py FNF_PS2.ISO app/src/main/assets` (sin el ELF).

@@ -92,7 +92,22 @@ std::string findCI(const std::string& root, const std::string& rel) {
     return cur;
 }
 
+static std::string gCurrentRoot;
+void modSetCurrent(const std::string& root) { gCurrentRoot = root; }
+const std::string& modCurrent() { return gCurrentRoot; }
+
+std::vector<std::string> modListFiles(const std::string& dir, const std::string& suffix) {
+    std::vector<std::string> v;
+    for (auto& n : listDir(dir))
+        if (n.size() >= suffix.size() && lowerS(n.substr(n.size() - suffix.size())) == suffix) v.push_back(dir + "/" + n);
+    return v;
+}
+
 std::string modFind(const std::string& rel) {
+    if (!gCurrentRoot.empty()) {
+        std::string p = findCI(gCurrentRoot, rel);
+        if (!p.empty()) return p;
+    }
     for (auto& m : gMods) {
         if (!m.enabled) continue;
         std::string p = findCI(m.root, rel);
@@ -131,6 +146,7 @@ static bool extractZip(const std::string& zipPath, const std::string& outDir) {
         if (rd32(&t[i]) == 0x06054b50) { eocd = i; break; }
     if (eocd < 0) { fclose(f); return false; }
     uint32_t total = rd16(&t[eocd + 10]), cdSize = rd32(&t[eocd + 12]), cdOff = rd32(&t[eocd + 16]);
+    if (cdSize > (uint32_t)sz || cdOff > (uint32_t)sz) { fclose(f); return false; }  // zip corrupto
     std::vector<uint8_t> cd(cdSize);
     fseek(f, (long)cdOff, SEEK_SET);
     if (fread(cd.data(), 1, cdSize, f) != cdSize) { fclose(f); return false; }
@@ -141,6 +157,7 @@ static bool extractZip(const std::string& zipPath, const std::string& outDir) {
         if (rd32(&cd[p]) != 0x02014b50) break;
         uint32_t method = rd16(&cd[p + 10]), csize = rd32(&cd[p + 20]), usize = rd32(&cd[p + 24]);
         uint32_t nlen = rd16(&cd[p + 28]), elen = rd16(&cd[p + 30]), clen = rd16(&cd[p + 32]), loff = rd32(&cd[p + 42]);
+        if (p + 46 + nlen > cd.size()) break;
         std::string name((const char*)&cd[p + 46], nlen);
         p += 46 + nlen + elen + clen;
         for (auto& c : name) if (c == '\\') c = '/';
@@ -150,6 +167,7 @@ static bool extractZip(const std::string& zipPath, const std::string& outDir) {
         fseek(f, (long)loff, SEEK_SET);
         if (fread(lh, 1, 30, f) != 30 || rd32(lh) != 0x04034b50) continue;
         long dataOff = (long)loff + 30 + (long)rd16(lh + 26) + (long)rd16(lh + 28);
+        if (csize > (uint32_t)sz || usize > 256u * 1024u * 1024u) continue;
         std::vector<uint8_t> comp(csize);
         fseek(f, dataOff, SEEK_SET);
         if (csize && fread(comp.data(), 1, csize, f) != csize) continue;
@@ -197,7 +215,13 @@ int modsImportZips() {
             rename(zp.c_str(), (zp + ".imported").c_str());
             continue;
         }
-        if (extractZip(zp, out)) {
+        bool extracted = false;
+        try {
+            extracted = extractZip(zp, out);
+        } catch (const std::exception& e) {  // falta de memoria o zip raro: no cerrar el juego
+            SDL_Log("Error al extraer %s: %s", zp.c_str(), e.what());
+        }
+        if (extracted) {
             rename(zp.c_str(), (zp + ".imported").c_str());
             count++;
         } else {
@@ -217,7 +241,8 @@ static std::string disabledPath() {
 }
 
 static bool hasModDirs(const std::string& r) {
-    for (const char* d : {"songs", "data", "characters", "images", "weeks", "stages"})
+    for (const char* d : {"songs", "data", "characters", "images", "weeks", "stages", "scripts", "custom_events",
+                          "custom_notetypes", "sounds"})
         if (!findCI(r, d).empty()) return true;
     return false;
 }
@@ -240,7 +265,7 @@ void modsRescan() {
     gMods.clear();
     for (auto& n : listDir(gModsDir)) {
         std::string p = gModsDir + "/" + n;
-        if (!isDir(p)) continue;
+        if (!isDir(p) || lowerS(n) == "scripts") continue;  // mods/scripts = scripts globales sueltos
         ModInfo m;
         m.dir = n;
         m.root = p;
@@ -257,6 +282,8 @@ void modsRescan() {
             std::vector<uint8_t> d = slurp(pj);
             json j = json::parse(d.begin(), d.end(), nullptr, false);
             if (j.is_object() && j.contains("name") && j["name"].is_string()) m.name = j["name"].get<std::string>();
+            if (j.is_object() && j.contains("runsGlobally") && j["runsGlobally"].is_boolean())
+                m.global = j["runsGlobally"].get<bool>();
         }
         m.enabled = disabled.count(n) == 0;
         gMods.push_back(m);
@@ -328,6 +355,7 @@ std::vector<ModSong> modsSongs() {
                 if (!isDir(dp)) continue;
                 ModSong ms;
                 ms.modName = m.name;
+                ms.root = m.root;
                 ms.slug = dn;
                 ms.inst = findCI(dp, "Inst.ogg");
                 if (ms.inst.empty()) continue;

@@ -29,6 +29,11 @@ struct Character {
     bool danceLeftNext = true;
     bool isPlayer = false;
     bool ok = false;
+    bool visible = true;
+    float alpha = 1.f;
+    float scrollFactor = 1.f;
+    float posX = 0, posY = 0, camX = 0, camY = 0;  // "position" y "camera_position" (Psych)
+    float special = 0.f;  // segundos restantes de una animacion especial (hey, etc.)
 
     bool load(const std::string& name, bool player);
     static std::string peekIcon(const std::string& name);  // healthicon del json (mods primero)
@@ -36,6 +41,11 @@ struct Character {
     void play(const std::string& n, bool force = true);
     void update(float dt);
     void dance();  // idle / danceLeft / danceRight
+    void playSpecial(const std::string& n, float seconds);  // no se interrumpe con el baile
+    float animLength(const std::string& n) const;
     bool singing() const { return cur.compare(0, 4, "sing") == 0; }
     void draw(float zoom = 1.f) const;
+
+private:
+    bool loadUnsafe(const std::string& name, bool player);
 };

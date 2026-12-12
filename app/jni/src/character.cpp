@@ -36,19 +36,26 @@ static bool locateChar(const std::string& name, std::string& jsonPath, std::stri
 }
 
 std::string Character::peekIcon(const std::string& name) {
-    std::string a, b, c;
-    json j;
-    bool m;
     std::string mp = modFind("characters/" + name + ".json");
     std::vector<uint8_t> d = readFile(mp.empty() ? "assets/characters/" + name + ".json" : mp);
     if (d.empty()) return name;
-    j = json::parse(d.begin(), d.end(), nullptr, false);
-    (void)a; (void)b; (void)c; (void)m;
-    if (!j.is_object()) return name;
-    return j.value("healthicon", name);
+    json j = json::parse(d.begin(), d.end(), nullptr, false);
+    if (!j.is_object() || !j.contains("healthicon") || !j["healthicon"].is_string()) return name;
+    return j["healthicon"].get<std::string>();
 }
 
+// un json de mod con tipos equivocados no debe tumbar la cancion: se usa el personaje por defecto
 bool Character::load(const std::string& name, bool player) {
+    try {
+        return loadUnsafe(name, player);
+    } catch (const std::exception& e) {
+        SDL_Log("Personaje invalido %s: %s", name.c_str(), e.what());
+        ok = false;
+        return false;
+    }
+}
+
+bool Character::loadUnsafe(const std::string& name, bool player) {
     isPlayer = player;
     std::string jsonPath, xmlPath, pngPath;
     json j;
@@ -70,6 +77,11 @@ bool Character::load(const std::string& name, bool player) {
     if (j.contains("healthbar_colors") && j["healthbar_colors"].size() >= 3)
         color = SDL_Color{(Uint8)j["healthbar_colors"][0].get<int>(), (Uint8)j["healthbar_colors"][1].get<int>(),
                           (Uint8)j["healthbar_colors"][2].get<int>(), 255};
+    auto pair = [&](const char* k, float& x, float& y) {
+        if (j.contains(k) && j[k].is_array() && j[k].size() >= 2) x = j[k][0].get<float>(), y = j[k][1].get<float>();
+    };
+    pair("position", posX, posY);
+    pair("camera_position", camX, camY);
     for (auto& a : j["animations"]) {
         Anim an;
         std::string aname = a.value("anim", std::string());
@@ -117,7 +129,23 @@ void Character::play(const std::string& n, bool force) {
     if (singing()) holdTimer = 0.f;
 }
 
+void Character::playSpecial(const std::string& n, float seconds) {
+    if (!has(n)) return;
+    play(n);
+    special = seconds > 0 ? seconds : animLength(n);
+}
+
+float Character::animLength(const std::string& n) const {
+    auto it = anims.find(n);
+    if (it == anims.end()) return 0.f;
+    return (float)it->second.frames.size() / it->second.fps;
+}
+
 void Character::update(float dt) {
+    if (special > 0 && (special -= dt) <= 0) {
+        special = 0;
+        dance();
+    }
     auto it = anims.find(cur);
     if (it == anims.end()) return;
     t += dt;
@@ -154,5 +182,5 @@ void Character::draw(float zoom) const {
     float dw = f->w * scale, dh = f->h * scale;
     float X = (dx - GW / 2.f) * zoom + GW / 2.f, Y = (dy - GH / 2.f) * zoom + GH / 2.f;
     SDL_Rect src{f->x, f->y, f->w, f->h};
-    drawTex(tex, &src, X, Y, dw * zoom, dh * zoom, 1.f, flipX);
+    drawTex(tex, &src, X, Y, dw * zoom, dh * zoom, alpha, flipX);
 }
