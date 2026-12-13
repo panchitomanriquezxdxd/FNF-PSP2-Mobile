@@ -645,6 +645,24 @@ static void sceneMenu(float dt) {
     if (play) playSelected();
 }
 
+// loadSong() de un script
+static void switchSong(Play* p) {
+    std::string name = p->wantSong, d = p->wantDiff, mod = p->info.mod;
+    p->wantSong.clear();
+    auto norm = [](std::string s) {
+        for (char& c : s) c = c == ' ' ? '-' : (char)tolower((unsigned char)c);
+        return s;
+    };
+    int found = -1;
+    for (size_t i = 0; i < gSongs.size(); i++)
+        if (norm(gSongs[i].slug) == norm(name) && (found < 0 || gSongs[i].mod == mod)) found = (int)i;
+    if (found < 0) p->debugPrint("loadSong: no existe la cancion " + name);
+    else {
+        if (!gSongs[found].charts.count(d)) d = gSongs[found].charts.empty() ? p->diff : gSongs[found].charts.begin()->first;
+        startPlay(found, d);
+    }
+}
+
 static void scenePlay(float dt) {
     Play* p = gPlay;
     if (!p) { gScene = Scene::MENU; return; }
@@ -669,6 +687,10 @@ static void scenePlay(float dt) {
     }
     p->update(dt);
     p->draw();
+    if (!p->wantSong.empty()) {
+        switchSong(p);
+        return;
+    }
     if (p->finished) {
         endPlay();
         gScene = Scene::RESULT;
@@ -691,6 +713,8 @@ static void scenePlay(float dt) {
         if (button("REINTENTAR", GW / 2.f - 220, 300, 440, 80, 3.f, true)) p->wantRestart = true;
         if (button("SALIR", GW / 2.f - 220, 410, 440, 80, 3.f)) p->wantQuit = true;
     }
+    if ((p->wantRestart || p->wantQuit) && p->state == PState::DEAD && p->scripts)
+        p->scripts->call("onGameOverConfirm", {p->wantRestart});
     if (p->wantRestart) {
         int sel = gSel;
         std::string d = p->diff;
@@ -762,7 +786,8 @@ static void keyDown(const SDL_KeyboardEvent& k) {
         int lane = back ? -1 : laneForKey(sym);
         sourceDown(SRC_KEY | (uint32_t)sym, lane, name);
         if (lane >= 0) return;
-        if (back || sym == SDLK_RETURN || sym == SDLK_KP_ENTER || sym == SDLK_BACKSPACE) queueNav(Nav::PAUSE);
+        bool dialogue = !gPlay->dialogue.empty();  // ahi ENTER pasa de linea y BORRAR lo salta
+        if (back || (!dialogue && (sym == SDLK_RETURN || sym == SDLK_KP_ENTER || sym == SDLK_BACKSPACE))) queueNav(Nav::PAUSE);
         else if (sym == SDLK_r) queueNav(Nav::RESET);
         return;
     }
@@ -789,6 +814,7 @@ static struct {
 
 static void padButton(int which, int b, bool down) {
     long long id = SRC_PAD | ((long long)(which & 0xFFFF) << 16) | b;
+    if (*padScriptName(b)) inputKeyEvent(std::string("pad:") + padScriptName(b), down);  // gamepad* de los scripts
     if (!down) {
         sourceUp(id);
         if (gRepeat.button == b) gRepeat.button = -1;
@@ -847,6 +873,7 @@ static void axisMotion(int which, int axis, int value) {
             padButton(which, button, now);
         }
     };
+    if (axis <= SDL_CONTROLLER_AXIS_RIGHTY) inputPadAxisSet(axis, value / 32767.f);
     switch (axis) {
         case SDL_CONTROLLER_AXIS_LEFTX: set(PADV_LSTICK_LEFT, -value); set(PADV_LSTICK_RIGHT, value); break;
         case SDL_CONTROLLER_AXIS_LEFTY: set(PADV_LSTICK_UP, -value); set(PADV_LSTICK_DOWN, value); break;

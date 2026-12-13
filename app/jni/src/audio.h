@@ -35,3 +35,9 @@ float audioSoundGetVolume(int id);
 void audioSoundSetTime(int id, double ms);
 double audioSoundGetTime(int id);
 void audioSoundFade(int id, double seconds, float from, float to);
+void audioSoundSetPitch(int id, float rate);  // 1 = normal
+float audioSoundGetPitch(int id);
+// volumen de la cancion (musicFadeIn/Out); vuelve a 1 al empezar cada cancion
+void audioSongSetVolume(float v);
+float audioSongVolume();
+void audioSongFade(double seconds, float from, float to);

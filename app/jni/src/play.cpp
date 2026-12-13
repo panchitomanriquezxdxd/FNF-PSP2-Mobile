@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "input.h"
 #include "mods.h"
 #include "script.h"
 #include "third_party/json.hpp"
@@ -356,6 +357,13 @@ bool Play::load(const SongInfo& si, const std::string& d) {
     scripts->call("onCreate");
     for (auto& e : events)
         if (!e.name.empty()) scripts->call("onEventPushed", {e.name, e.v1, e.v2, e.t});
+    bool moved = false;
+    for (auto& e : events) {
+        if (e.name.empty()) continue;
+        double early = scripts->callNumber("eventEarlyTrigger", {e.name, e.v1, e.v2, e.t});
+        if (early != 0) e.t -= early, moved = true;
+    }
+    if (moved) std::stable_sort(events.begin(), events.end(), [](const ChartEvent& a, const ChartEvent& b) { return a.t < b.t; });
     scripts->call("onCreatePost");
     return true;
 }
@@ -439,6 +447,7 @@ void Play::hitNote(Note& n, double d) {
         if (sfxMiss) audioPlaySfx(sfxMiss, 0.6f);
         bf.play("hurt");
         scripts->call("goodNoteHit", {id, lane, n.type, false});
+        updateScore(true);
         return;
     }
     int k = d <= 45 ? 0 : d <= 90 ? 1 : d <= 135 ? 2 : 3;
@@ -470,11 +479,13 @@ void Play::hitNote(Note& n, double d) {
     audioSetVoiceVolume(1.f);
     scripts->call("goodNoteHit", {id, lane, n.type, false});
     scripts->call("onRecalculateRating");
+    updateScore(false);
 }
 
 void Play::press(int lane) {
     held[lane] = true;
-    if (state != PState::PLAYING) return;
+    if (state != PState::PLAYING || substatePause || !dialogue.empty()) return;
+    if (scripts->call("onKeyPressPre", {lane})) return;
     scripts->call("onKeyPress", {lane});
     double now = predictPos();
     Note *best = nullptr, *hurt = nullptr;
@@ -492,6 +503,7 @@ void Play::press(int lane) {
     }
     if (!best) best = hurt;
     if (best) {
+        scripts->call("goodNoteHitPre", {(int)(best - notes.data()), best->lane, best->type, false});
         hitNote(*best, std::fabs(best->t - now));
     } else {
         strumAnim[4 + lane] = 1;
@@ -511,7 +523,8 @@ void Play::release(int lane) {
     bool was = held[lane];
     held[lane] = false;
     if (strumAnim[4 + lane] == 1) strumAnim[4 + lane] = 0;
-    if (was && state == PState::PLAYING) scripts->call("onKeyRelease", {lane});
+    if (was && state == PState::PLAYING && !substatePause && !scripts->call("onKeyReleasePre", {lane}))
+        scripts->call("onKeyRelease", {lane});
 }
 void Play::releaseAll() {
     for (int i = 0; i < 4; i++) {
@@ -538,9 +551,11 @@ void Play::doMiss(Note& n) {
     }
     scripts->call("noteMiss", {(int)(&n - notes.data()), n.lane, n.type, false});
     scripts->call("onRecalculateRating");
+    updateScore(true);
 }
 
 void Play::opponentHit(Note& n) {
+    scripts->call("opponentNoteHitPre", {(int)(&n - notes.data()), n.lane, n.type, false});
     n.hit = true;
     n.holding = n.len > 0;
     if (!n.noAnim) {
@@ -667,10 +682,12 @@ void Play::updateScripted(float dt) {
         std::string tag = tm.tag;
         int done = tm.done, loops = tm.loops;
         int left = loops > 0 ? loops - done : -1;
+        auto fn = tm.fn;
         if (loops > 0 && done >= loops) timers.erase(timers.begin() + i);
         else i++;
         // el callback puede crear o cancelar temporizadores
-        scripts->call("onTimerCompleted", {tag, done, left});
+        if (fn) fn(done);
+        else scripts->call("onTimerCompleted", {tag, done, left});
     }
     for (auto& it : objs)
         if (!it.second->cur.empty()) it.second->t += dt;
@@ -705,6 +722,21 @@ void Play::updateScripted(float dt) {
 void Play::update(float dt) {
     frameStart = SDL_GetPerformanceCounter();
     if (state == PState::PAUSED || state == PState::DONE || state == PState::DEAD) return;
+    lastDt = dt;
+    if (pendingResume) {
+        pendingResume = false;
+        resumeAfterCutscene();
+    }
+    if (!substate.empty()) {
+        std::string name = substate;
+        scripts->call("onCustomSubstateUpdate", {name, (double)dt});
+        if (substate == name) scripts->call("onCustomSubstateUpdatePost", {name, (double)dt});
+        if (substatePause) {
+            updateScripted(dt);
+            return;
+        }
+    }
+    if (!dialogue.empty()) updateDialogue(dt);
     if (!countdownStarted && !countdownHeld) {
         if (scripts->call("onStartCountdown")) countdownHeld = true;  // cinematica: espera startCountdown()
         else startCountdown();
@@ -804,6 +836,7 @@ void Play::update(float dt) {
             if (n.player) {
                 if (autoplay && !n.ignore && !n.hit && !n.miss && songPos >= n.t) {
                     held[n.lane] = true;
+                    scripts->call("goodNoteHitPre", {(int)(&n - notes.data()), n.lane, n.type, false});
                     hitNote(n, 0);
                     if (n.len <= 0) held[n.lane] = false;
                 }
@@ -885,6 +918,141 @@ void Play::update(float dt) {
     scripts->call("onUpdatePost", {(double)dt});
 }
 
+void Play::updateScore(bool miss) {
+    if (!scripts->call("preUpdateScore", {miss})) scripts->call("onUpdateScore", {miss});
+}
+
+std::string Play::ratingLabel() const {
+    if (!ratingName.empty()) return ratingName;
+    if (!accTotal) return "?";
+    double p = ratingPct >= 0 ? ratingPct : accuracy() / 100.0;
+    static const std::pair<double, const char*> t[] = {{0.2, "You Suck!"}, {0.4, "Shit"}, {0.5, "Bad"}, {0.6, "Bruh"},
+        {0.69, "Meh"}, {0.7, "Nice"}, {0.8, "Good"}, {0.9, "Great"}, {1.0, "Sick!"}};
+    for (auto& r : t)
+        if (p < r.first) return r.second;
+    return "Perfect!!";
+}
+std::string Play::ratingCombo() const {
+    if (!ratingFC.empty()) return ratingFC;
+    if (!hits) return "";
+    if (misses) return misses < 10 ? "SDCB" : "Clear";
+    if (cnt[2] || cnt[3]) return "FC";
+    return cnt[1] ? "GFC" : "SFC";
+}
+
+void Play::resumeAfterCutscene() {
+    if (endHeld) endSong();
+    else startCountdown();
+}
+
+void Play::openSubstate(const std::string& name, bool pauseGame) {
+    if (!substate.empty()) closeSubstate();
+    substate = name;
+    substatePause = pauseGame;
+    if (pauseGame) {
+        releaseAll();
+        if (audioStarted) audioPauseSong(true);
+    }
+    scripts->setGlobal("customSubstateName", name);
+    scripts->call("onCustomSubstateCreate", {name});
+    if (substate == name) scripts->call("onCustomSubstateCreatePost", {name});
+}
+bool Play::closeSubstate() {
+    if (substate.empty()) return false;
+    std::string name = substate;
+    substate.clear();  // antes del callback: evita reentrar
+    if (substatePause) {
+        substatePause = false;
+        resumeGrace = 0.5f;
+        if (audioStarted) audioPauseSong(false);
+    }
+    scripts->call("onCustomSubstateDestroy", {name});
+    for (auto& tag : substateObjs) removeObj(tag);
+    substateObjs.clear();
+    scripts->setGlobal("customSubstateName", "");
+    return true;
+}
+
+bool Play::startDialogue(const std::string& file) {
+    if (file.find("..") != std::string::npos) return false;
+    std::string path = modFind("data/" + info.slug + "/" + file + ".json");
+    if (path.empty()) path = modFind(file + ".json");
+    if (path.empty()) return false;
+    std::vector<uint8_t> d = readFile(path);
+    nlohmann::json j = nlohmann::json::parse(d.begin(), d.end(), nullptr, false, true);
+    if (!j.is_object() || !j.contains("dialogue") || !j["dialogue"].is_array()) return false;
+    std::vector<DialogueLine> lines;
+    for (auto& it : j["dialogue"]) {
+        if (!it.is_object() || lines.size() >= 500) continue;
+        DialogueLine l;
+        if (it.contains("portrait") && it["portrait"].is_string()) l.who = it["portrait"].get<std::string>();
+        if (it.contains("text") && it["text"].is_string()) l.text = it["text"].get<std::string>().substr(0, 600);
+        if (it.contains("speed") && it["speed"].is_number()) l.speed = (float)std::max(0.0, std::min(0.5, it["speed"].get<double>()));
+        lines.push_back(l);
+    }
+    if (lines.empty()) return false;
+    dialogue = std::move(lines);
+    dialogueLine = 0;
+    dialogueT = 0;
+    if (!countdownStarted) countdownHeld = true;
+    return true;
+}
+
+void Play::updateDialogue(float dt) {
+    dialogueT += dt;
+    auto pressed = [](const char* k) { return inputKeyJustPressed(k); };
+    bool next = gTap.valid || pressed("return") || pressed("space") || pressed("z") || pressed("pad:a") || pressed("left") ||
+                pressed("down") || pressed("up") || pressed("right");
+    bool skip = pressed("backspace") || pressed("pad:b");
+    if (skip) {
+        scripts->call("onSkipDialogue", {(int)dialogueLine});
+        dialogueLine = dialogue.size();
+    } else if (next && dialogueT > 0.15f) {
+        DialogueLine& l = dialogue[dialogueLine];
+        if (l.speed > 0 && dialogueT / l.speed < l.text.size()) dialogueT = l.speed * l.text.size() + 0.16f;  // mostrar entera
+        else {
+            dialogueLine++;
+            dialogueT = 0;
+            if (dialogueLine < dialogue.size()) scripts->call("onNextDialogue", {(int)dialogueLine});
+        }
+    }
+    if (dialogueLine >= dialogue.size()) {
+        dialogue.clear();
+        resumeAfterCutscene();
+    }
+}
+
+void Play::drawDialogue() {
+    if (dialogue.empty() || dialogueLine >= dialogue.size()) return;
+    const DialogueLine& l = dialogue[dialogueLine];
+    size_t n = l.speed > 0 ? std::min(l.text.size(), (size_t)(dialogueT / l.speed)) : l.text.size();
+    fillRect(60, 430, GW - 120, 260, 0, 0, 0, 215);
+    strokeRect(60, 430, GW - 120, 260, 4, 255, 255, 255, 230);
+    drawText(l.who, 90, 450, 2.2f, 255, 220, 90, 1, 0);
+    // ajuste de linea por palabras
+    std::string line, word;
+    float y = 500;
+    for (size_t i = 0; i <= n; i++) {
+        char c = i < n ? l.text[i] : '\n';
+        if (c != ' ' && c != '\n') {
+            word += c;
+            continue;
+        }
+        if (!line.empty() && textWidth(line + " " + word, 1.9f) > GW - 190) {
+            drawText(line, 90, y, 1.9f);
+            y += 36;
+            line = word;
+        } else line += (line.empty() ? "" : " ") + word;
+        word.clear();
+        if (c == '\n' && !line.empty()) {
+            drawText(line, 90, y, 1.9f);
+            y += 36;
+            line.clear();
+        }
+        if (y > 650) break;
+    }
+}
+
 void Play::pause(bool p) {
     if (p && (state == PState::PLAYING || state == PState::COUNTDOWN)) {
         if (scripts->call("onPause")) return;
@@ -898,7 +1066,7 @@ void Play::pause(bool p) {
     } else if (!p && state == PState::PAUSED) {
         audioSoundPauseAll(false);
         state = prevState;
-        if (audioStarted) audioPauseSong(false);
+        if (audioStarted && !substatePause) audioPauseSong(false);
         // el modo downscroll pudo cambiar desde la pausa
         resumeGrace = 0.5f;
         if (pausedDownscroll != gSet.downscroll)
@@ -1013,7 +1181,8 @@ void Play::drawHud() {
     if (iconVisible[1]) icon(iconOpp, pos - 28, health > 1.6f, false, iconAlpha[1]);
     if (scoreVisible) {
         char buf[160];
-        snprintf(buf, sizeof buf, "Puntos: %d   Fallos: %d   Precision: %.1f%%", score, misses, accuracy());
+        snprintf(buf, sizeof buf, "Puntos: %d   Fallos: %d   Precision: %.1f%%%s%.40s", score, misses,
+                 ratingPct >= 0 ? ratingPct * 100.0 : accuracy(), ratingName.empty() ? "" : "   ", ratingName.c_str());
         drawText(hasScoreOverride ? scoreOverride : std::string(buf), GW / 2.f, by + (gSet.downscroll ? -52.f : 34.f), 1.7f,
                  255, 255, 255, 1, 1);
     }
@@ -1164,7 +1333,8 @@ void Play::drawObj(const LuaObj& o) {
         } else if (!o.atlas->frames.empty()) {
             f = &o.atlas->frames[0];
         }
-        tex = o.atlas->pages.empty() ? nullptr : o.atlas->pages[0];
+        int page = f ? f->page : 0;
+        tex = page >= 0 && page < (int)o.atlas->pages.size() ? o.atlas->pages[page] : nullptr;
     }
     float fw = f ? (float)f->fw : o.w;
     float left = o.x - o.offX - ax, top = o.y - o.offY - ay;
@@ -1262,7 +1432,10 @@ void Play::draw() {
     drawCameraFx(h);
     for (const std::string& id : otherOrder)
         if (LuaObj* o = obj(id)) drawObj(*o);
+    for (const std::string& id : substateObjs)
+        if (LuaObj* o = obj(id)) drawObj(*o);
     drawCameraFx(cam[CAM_OTHER]);
+    drawDialogue();
     drawTouchButtons();
     float y = 90;
     for (auto& l : debugLines) {

@@ -38,3 +38,7 @@ bool inputKeyHeld(const std::string& name);
 bool inputKeyJustPressed(const std::string& name);
 bool inputKeyJustReleased(const std::string& name);
 void inputEndFrame();
+// sticks analogicos (-1..1): 0 izq X, 1 izq Y, 2 der X, 3 der Y
+void inputPadAxisSet(int axis, float v);
+float inputPadAxis(int axis);
+const char* padScriptName(int button);  // nombre que usa Psych Engine ("a", "dpad_left"...)

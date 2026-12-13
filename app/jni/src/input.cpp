@@ -80,3 +80,20 @@ void inputEndFrame() {
     gDown.clear();
     gUp.clear();
 }
+
+static float gAxis[4];
+void inputPadAxisSet(int a, float v) {
+    if (a >= 0 && a < 4) gAxis[a] = v < -1 ? -1 : v > 1 ? 1 : v;
+}
+float inputPadAxis(int a) { return a >= 0 && a < 4 ? gAxis[a] : 0; }
+
+const char* padScriptName(int b) {
+    static const char* names[] = {"a", "b", "x", "y", "back", "guide", "start", "left_stick_click", "right_stick_click",
+                                  "left_shoulder", "right_shoulder", "dpad_up", "dpad_down", "dpad_left", "dpad_right"};
+    static const char* virt[] = {"left_stick_digital_left", "left_stick_digital_down", "left_stick_digital_up",
+                                 "left_stick_digital_right", "right_stick_digital_left", "right_stick_digital_down",
+                                 "right_stick_digital_up", "right_stick_digital_right", "left_trigger", "right_trigger"};
+    if (b >= 0 && b < 15) return names[b];
+    if (b >= 100 && b <= PADV_RTRIGGER) return virt[b - 100];
+    return "";
+}

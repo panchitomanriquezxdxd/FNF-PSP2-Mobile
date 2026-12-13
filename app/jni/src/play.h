@@ -2,6 +2,7 @@
 #pragma once
 #include <SDL.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -134,11 +135,18 @@ struct Tween {
     bool notify = true;       // false en las propiedades extra de startTween (un solo aviso)
     std::string onComplete;   // funcion de startTween
     int noteStrum = -1;
+    std::function<void(double)> step;  // FlxTween.num y similares (HScript)
+    std::function<void()> done;        // onComplete de HScript
 };
 struct LuaTimer {
     std::string tag;
     double dur = 1, t = 0;
     int loops = 1, done = 0;
+    std::function<void(int)> fn;  // FlxTimer de HScript (recibe las vueltas hechas)
+};
+struct DialogueLine {
+    std::string who, text;
+    float speed = 0.05f;  // segundos por letra
 };
 struct ChartEvent {
     double t;
@@ -259,6 +267,23 @@ struct Play {
     void removeObj(const std::string& tag);
     void debugPrint(const std::string& s);
 
+    float lastDt = 0.016f;
+    double ratingPct = -1;            // setRatingPercent (-1 = calculado)
+    std::string ratingName, ratingFC;  // setRatingName / setRatingFC ("" = calculado)
+    std::string ratingLabel() const;
+    std::string ratingCombo() const;
+    std::string wantSong, wantDiff;  // loadSong
+    bool pendingResume = false;      // video o dialogo saltado: seguir en el proximo frame
+    std::string substate;            // openCustomSubstate
+    bool substatePause = false;
+    std::vector<std::string> substateObjs;
+    void openSubstate(const std::string& name, bool pauseGame);
+    bool closeSubstate();
+    std::vector<DialogueLine> dialogue;
+    size_t dialogueLine = 0;
+    float dialogueT = 0;
+    bool startDialogue(const std::string& file);
+
     bool touchSpace = false;  // algun script usa la barra espaciadora: mostrar boton tactil
 
 private:
@@ -281,6 +306,10 @@ private:
     void drawLayer(Tex* t, float scroll);
     void drawChar(Character& c);
     void drawCameraFx(const Camera& c);
+    void updateDialogue(float dt);
+    void drawDialogue();
+    void resumeAfterCutscene();
+    void updateScore(bool miss);
     SDL_Texture* hudTarget = nullptr;
 };
 

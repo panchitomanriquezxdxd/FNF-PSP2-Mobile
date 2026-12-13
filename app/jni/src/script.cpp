@@ -1,6 +1,8 @@
 // API de Lua estilo Psych Engine sobre el motor. Lua se compila como C++ (ver third_party/lua/lua_all.cpp).
 #include "script.h"
 
+#include <dirent.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -79,12 +81,12 @@ static bool toBool(const LVal& v) {
 
 static uint32_t parseColor(std::string s) {
     s = lower(s);
-    if (s == "white") return 0xFFFFFF;
-    if (s == "black") return 0x000000;
-    if (s == "red") return 0xFF0000;
-    if (s == "green") return 0x00FF00;
-    if (s == "blue") return 0x0000FF;
-    if (s == "yellow") return 0xFFFF00;
+    static const std::map<std::string, uint32_t> named = {
+        {"white", 0xFFFFFF}, {"black", 0x000000}, {"red", 0xFF0000}, {"green", 0x008000}, {"lime", 0x00FF00}, {"blue", 0x0000FF},
+        {"yellow", 0xFFFF00}, {"orange", 0xFFA500}, {"purple", 0x800080}, {"pink", 0xFFC0CB}, {"magenta", 0xFF00FF},
+        {"cyan", 0x00FFFF}, {"brown", 0x8B4513}, {"gray", 0x808080}, {"grey", 0x808080}, {"transparent", 0}};
+    auto it = named.find(s);
+    if (it != named.end()) return it->second;
     if (!s.empty() && s[0] == '#') s.erase(0, 1);
     if (s.rfind("0x", 0) == 0) s.erase(0, 2);
     return (uint32_t)strtoul(s.c_str(), nullptr, 16);
@@ -485,15 +487,20 @@ static int result(lua_State* L, bool ok, const LVal& v, const std::string& what)
     return 1;
 }
 
+static bool pushVar(lua_State* L, const std::string& name);  // variable de setVar
+static bool setVarProp(lua_State* L, const std::string& name, int i);
+
 LUAFN(getProperty) {
     std::string path = argS(L, 1);
     LVal out;
-    return result(L, property(P(L), path, nullptr, out), out, path);
+    bool ok = property(P(L), path, nullptr, out);
+    if (!ok && pushVar(L, path)) return 1;
+    return result(L, ok, out, path);
 }
 LUAFN(setProperty) {
     std::string path = argS(L, 1);
     LVal v = toVal(L, 2), out;
-    bool ok = property(P(L), path, &v, out);
+    bool ok = property(P(L), path, &v, out) || setVarProp(L, path, 2);
     if (!ok) S(L).report("prop:" + path, "propiedad no soportada: " + path);
     lua_pushboolean(L, ok);
     return 1;
@@ -1441,6 +1448,25 @@ LUAFN(getDataFromSave) {
     return 1;
 }
 
+static void rawGetGlobal(lua_State* L, const char* name);
+static int protectedCall(Script& s, int nargs, int nret);
+#include "script_haxe.inl"
+#include "script_extra.inl"
+
+static bool pushVar(lua_State* L, const std::string& name) {
+    auto& vars = S(L).host->vars;
+    auto it = vars.find(name);
+    if (it == vars.end()) return false;
+    toLua(L, it->second);
+    return true;
+}
+static bool setVarProp(lua_State* L, const std::string& name, int i) {
+    auto it = S(L).host->vars.find(name);
+    if (it == S(L).host->vars.end()) return false;
+    it->second = fromLua(L, i);
+    return true;
+}
+
 // funciones de Psych que aun no existen: avisan una vez en vez de romper el callback
 static int l_unsupported(lua_State* L) {
     std::string n = lua_tostring(L, lua_upvalueindex(1));
@@ -1477,13 +1503,32 @@ static const luaL_Reg API[] = {
     REG(setOnLuas), REG(getGlobalFromScript), REG(setGlobalFromScript), REG(isRunning), REG(removeLuaScript), REG(startTween),
     REG(cameraFade), REG(setBlendMode), REG(loadGraphic), REG(loadFrames), REG(setHealthBarColors), REG(objectsOverlap),
     REG(getTextFromFile), {"setTextFont", l_ignored}, {"setTextItalic", l_ignored}, {"setTextAutoSize", l_ignored},
-    {"addCharacterToList", l_ignored}, {"setTimeBarColors", l_ignored}, {nullptr, nullptr}};
+    {"addCharacterToList", l_ignored}, {"setTimeBarColors", l_ignored}, {"setTextHeight", l_ignored}, {"updateScoreText", l_ignored},
+    {"updateHitboxFromGroup", l_ignored},
+    REG(setCameraFollowPoint), REG(addCameraFollowPoint), REG(getCameraFollowX), REG(getCameraFollowY), REG(setCameraScroll),
+    REG(addCameraScroll), REG(getCameraScrollX), REG(getCameraScrollY), REG(getScreenPositionX), REG(getScreenPositionY),
+    REG(setRatingPercent), REG(setRatingName), REG(setRatingFC), REG(getTextSize), REG(getTextWidth), REG(getTextFont),
+    REG(setSoundPitch), REG(getSoundPitch), REG(musicFadeIn), REG(musicFadeOut), REG(anyGamepadPressed),
+    REG(anyGamepadJustPressed), REG(anyGamepadReleased), REG(gamepadPressed), REG(gamepadJustPressed), REG(gamepadReleased),
+    REG(gamepadAnalogX), REG(gamepadAnalogY), REG(mouseReleased), REG(setVar), REG(getVar), REG(removeVar),
+    REG(getPropertyLuaSprite), REG(setPropertyLuaSprite), REG(addAnimationByIndicesLoop),
+    {"luaSpriteAddAnimationByIndices", l_addAnimationByIndices}, {"luaSpriteMakeGraphic", l_makeGraphic},
+    {"scaleLuaSprite", l_scaleObject}, {"setLuaSpriteCamera", l_setObjectCamera}, {"setLuaSpriteScrollFactor", l_setScrollFactor},
+    {"getColorFromName", l_getColorFromHex}, REG(addHScript), REG(removeHScript), REG(getRunningScripts), REG(setOnScripts),
+    REG(setOnHScript), REG(callOnScripts), REG(callOnHScript), REG(saveFile), REG(deleteFile), REG(directoryFileList),
+    REG(getModSetting), REG(loadSong), REG(startVideo), REG(startDialogue), REG(openCustomSubstate), REG(closeCustomSubstate),
+    REG(insertToCustomSubstate), REG(loadMultipleFrames), REG(addToGroup), REG(removeFromGroup), REG(callMethod),
+    REG(callMethodFromClass), REG(instanceArg), REG(createInstance), REG(addInstance), REG(runHaxeCode), REG(runHaxeFunction),
+    {"addHaxeLibrary", l_ignored},
+    {"initLuaShader", l_shaderFalse}, {"setSpriteShader", l_shaderFalse}, {"removeSpriteShader", l_shaderFalse},
+    {"setShaderBool", l_shaderFalse}, {"setShaderBoolArray", l_shaderFalse}, {"setShaderInt", l_shaderFalse},
+    {"setShaderIntArray", l_shaderFalse}, {"setShaderFloat", l_shaderFalse}, {"setShaderFloatArray", l_shaderFalse},
+    {"setShaderSampler2D", l_shaderFalse}, {"getShaderBool", l_shaderFalse}, {"getShaderInt", l_shaderZero},
+    {"getShaderFloat", l_shaderZero}, {"getShaderBoolArray", l_shaderTable}, {"getShaderIntArray", l_shaderTable},
+    {"getShaderFloatArray", l_shaderTable}, {nullptr, nullptr}};
 
-static const char* UNSUPPORTED[] = {
-    "runHaxeCode", "addHaxeLibrary", "runHaxeFunction", "initLuaShader", "setSpriteShader", "setShaderFloat", "setShaderInt",
-    "setShaderBool", "setShaderFloatArray", "getShaderFloat", "removeSpriteShader", "startVideo", "startDialogue", "saveFile",
-    "deleteFile", "doTweenNum", "loadSong", "setRatingPercent", "setRatingName", "setRatingFC", "addCameraZoom", "getPixelColor",
-    "removeFromGroup", "addToGroup", "createInstance", "addInstance", "instanceArg", "callMethod", "callMethodFromClass"};
+static const char* UNSUPPORTED[] = {"makeFlxAnimateSprite", "loadAnimateAtlas", "addAnimationBySymbol",
+                                    "addAnimationBySymbolIndices", "noteTweenDirection", "getPixelColor"};
 
 // compatibilidad con LuaJIT (Lua 5.1), que es lo que usa Psych Engine
 static const char* PRELUDE = R"LUA(
@@ -1614,45 +1659,129 @@ bool Scripts::add(const std::string& path) {
         lua_pop(L, 1);
     }
     for (auto& g : globals) rawSetGlobal(L, g.first.c_str(), g.second);
+    rawSetGlobal(L, "scriptName", path);
+    std::string folder;
+    for (auto& m : modsList())
+        if (path.compare(0, m.root.size() + 1, m.root + "/") == 0) folder = m.dir;
+    rawSetGlobal(L, "modFolder", folder);
+    for (size_t i = 0; i < callbacks.size(); i++)
+        if (callbacks[i].global) registerCallback(*s, i);
     armBudget(L);
-    // modo "t": solo codigo fuente, nada de bytecode
-    if (luaL_loadbufferx(L, (const char*)code.data(), code.size(), ("@" + s->name).c_str(), "t") != LUA_OK ||
-        protectedCall(*s, 0, 0) != LUA_OK) {
-        const char* e = lua_tostring(L, -1);
-        play.debugPrint(e ? e : (s->name + ": error al cargar"));
-        return false;
+    Script* sp = s.get();
+    if (path.size() > 3 && path.compare(path.size() - 3, 3, ".hx") == 0) {
+        sp->isHx = true;
+        initInterp(*sp);
+        std::string src(code.begin(), code.end());
+        try {
+            hx::Program prog = hx::parse(src);
+            list.push_back(std::move(s));  // antes de ejecutar: puede registrar callbacks
+            runHx(*sp, "carga", [&]() { return sp->hs->run(prog); });
+        } catch (const hx::Error& e) {
+            play.debugPrint(sp->name + ": " + e.what());
+            return false;
+        }
+    } else {
+        // modo "t": solo codigo fuente, nada de bytecode
+        if (luaL_loadbufferx(L, (const char*)code.data(), code.size(), ("@" + s->name).c_str(), "t") != LUA_OK ||
+            protectedCall(*s, 0, 0) != LUA_OK) {
+            const char* e = lua_tostring(L, -1);
+            play.debugPrint(e ? e : (s->name + ": error al cargar"));
+            return false;
+        }
+        list.push_back(std::move(s));
     }
     SDL_Log("Script cargado: %s", path.c_str());
-    list.push_back(std::move(s));
+    if (loaded) {  // anadido con la partida en marcha
+        callScript(*sp, "onCreate", {}, false);
+        callScript(*sp, "onCreatePost", {}, false);
+    }
     return true;
 }
 
-bool Scripts::call(const std::string& fn, std::vector<LVal> args) {
+void Scripts::registerCallback(Script& s, size_t i) {
+    lua_pushglobaltable(s.L);
+    lua_pushstring(s.L, callbacks[i].name.c_str());
+    lua_pushinteger(s.L, (lua_Integer)i);
+    lua_pushcclosure(s.L, l_hxCallback, 1);
+    lua_rawset(s.L, -3);
+    lua_pop(s.L, 1);
+}
+void Scripts::addCallback(Script& s, const std::string& name, const hx::Val& fn, bool global) {
+    if (name.empty()) return;
+    size_t i = 0;
+    for (; i < callbacks.size(); i++)
+        if (callbacks[i].name == name && callbacks[i].global == global && (global || callbacks[i].s == &s)) break;
+    if (i == callbacks.size()) {
+        if (i >= 512) return;
+        callbacks.push_back({&s, name, fn, global});
+    } else callbacks[i] = {&s, name, fn, global};
+    if (!global) registerCallback(s, i);
+    else
+        for (auto& o : list) registerCallback(*o, i);
+}
+
+static bool noteCallback(const std::string& fn) {
+    return fn == "goodNoteHit" || fn == "goodNoteHitPre" || fn == "opponentNoteHit" || fn == "opponentNoteHitPre" || fn == "noteMiss" ||
+           fn == "onSpawnNote";
+}
+
+// llama fn en un script; devuelve lo que devolvio
+LVal Scripts::callScript(Script& s, const std::string& fn, const std::vector<LVal>& args, bool arm) {
+    LVal ret;
+    if (s.closed) return ret;
+    if (s.isHx) {
+        if (!s.hs->has(fn)) return ret;
+        hx::Args a;
+        if (noteCallback(fn) && !args.empty())  // en HScript reciben la nota
+            a.push_back(pathVal(&s, "unspawnNotes[" + std::to_string((int)args[0].n) + "]"));
+        else
+            for (const LVal& v : args) a.push_back(valOf(v));
+        hx::Val r = runHx(s, fn, [&]() { return s.hs->call(s.hs->global(fn), a); });
+        return lvalOf(r);
+    }
+    lua_State* L = s.L;
+    rawGetGlobal(L, fn.c_str());
+    if (!lua_isfunction(L, -1)) {
+        lua_pop(L, 1);
+        return ret;
+    }
+    for (const LVal& a : args) push(L, a);
+    if (arm) armBudget(L);
+    if (protectedCall(s, (int)args.size(), 1) != LUA_OK) {
+        const char* e = lua_tostring(L, -1);
+        s.report("err:" + fn, fn + ": " + (e ? e : "error"));
+    } else ret = toVal(L, -1);
+    lua_pop(L, 1);
+    return ret;
+}
+
+static bool isStop(const LVal& v) { return v.type == LVal::STR && v.s == FSTOP; }
+
+bool Scripts::call(const std::string& fn, std::vector<LVal> args, int which) {
     if (list.empty() || depth >= 8) return false;
     depth++;
     bool stop = false;
     size_t n = list.size();  // los scripts anadidos durante la llamada empiezan en la siguiente
     for (size_t i = 0; i < n; i++) {
         Script& s = *list[i];
-        if (s.closed) continue;
-        lua_State* L = s.L;
-        rawGetGlobal(L, fn.c_str());
-        if (!lua_isfunction(L, -1)) {
-            lua_pop(L, 1);
-            continue;
-        }
-        for (const LVal& a : args) push(L, a);
-        if (depth == 1) armBudget(L);
-        if (protectedCall(s, (int)args.size(), 1) != LUA_OK) {
-            const char* e = lua_tostring(L, -1);
-            s.report("err:" + fn, fn + ": " + (e ? e : "error"));
-        } else if (lua_type(L, -1) == LUA_TSTRING && !strcmp(lua_tostring(L, -1), FSTOP)) {
-            stop = true;
-        }
-        lua_pop(L, 1);
+        if (!(which & (s.isHx ? SCR_HX : SCR_LUA))) continue;
+        stop |= isStop(callScript(s, fn, args, depth == 1));
     }
     depth--;
     return stop;
+}
+
+double Scripts::callNumber(const std::string& fn, const std::vector<LVal>& args) {
+    double r = 0;
+    if (depth >= 8) return r;
+    depth++;
+    size_t n = list.size();
+    for (size_t i = 0; i < n; i++) {
+        LVal v = callScript(*list[i], fn, args, depth == 1);
+        if (v.type == LVal::NUM && v.n != 0) r = v.n;
+    }
+    depth--;
+    return r;
 }
 
 void Scripts::setGlobal(const std::string& name, const LVal& v) {
@@ -1663,24 +1792,58 @@ void Scripts::setGlobal(const std::string& name, const LVal& v) {
     for (auto& s : list) rawSetGlobal(s->L, name.c_str(), v);
 }
 
+void Scripts::setHx(const std::string& name, const LVal& v) {
+    for (auto& s : list)
+        if (s->hs) s->hs->setGlobal(name, valOf(v));
+}
+bool Scripts::remove(const std::string& name) {
+    Script* s = find(name);
+    if (s) s->closed = true;
+    return s != nullptr;
+}
+std::vector<std::string> Scripts::running() const {
+    std::vector<std::string> r;
+    for (auto& s : list)
+        if (!s->closed) r.push_back(s->path);
+    return r;
+}
+
 void Scripts::frameStart(float) {
     if (list.empty()) return;
     setGlobal("score", play.score);
     setGlobal("misses", play.misses);
     setGlobal("hits", play.hits);
     setGlobal("combo", play.combo);
-    setGlobal("rating", play.accuracy() / 100.0);
+    setGlobal("rating", play.ratingPct >= 0 ? play.ratingPct : play.accuracy() / 100.0);
+    setGlobal("ratingName", play.ratingLabel());
+    setGlobal("ratingFC", play.ratingCombo());
+    setGlobal("totalPlayed", play.accTotal);
+    setGlobal("totalNotesHit", play.accSum);
+    setGlobal("startedCountdown", play.countdownStarted);
+    setGlobal("curDecBeat", play.beatAt(play.songPos));
+    setGlobal("curDecStep", play.beatAt(play.songPos) * 4.0);
 }
 
 void Scripts::updateTweens(float dt) {
     std::vector<std::pair<std::string, std::string>> done;  // tag, onComplete
+    std::vector<std::function<void()>> finished;            // onComplete de HScript
     for (size_t i = 0; i < play.tweens.size();) {
         Tween& t = play.tweens[i];
         t.t += dt;
         double k = std::min(1.0, t.t / t.dur);
         double e = ease(t.ease, k);
+        if (t.t < 0) {  // startDelay
+            i++;
+            continue;
+        }
         LVal out;
-        if (t.isColor) {
+        if (t.step) {
+            auto step = t.step;
+            std::string tag = t.tag;
+            double v = t.from + (t.to - t.from) * e;
+            step(v);  // puede modificar la lista de tweens
+            if (i >= play.tweens.size() || play.tweens[i].tag != tag) continue;
+        } else if (t.isColor) {
             uint32_t a = (uint32_t)t.from, b = (uint32_t)t.to;
             auto mix = [&](int sh) { return (uint32_t)std::max(0.0, std::min(255.0, ((a >> sh) & 255) * (1 - e) + ((b >> sh) & 255) * e)); };
             LVal v((double)((mix(16) << 16) | (mix(8) << 8) | mix(0)));
@@ -1690,11 +1853,15 @@ void Scripts::updateTweens(float dt) {
             if (t.noteStrum >= 0) strumProp(play, t.noteStrum, t.prop, &v, out);
             else property(play, t.obj + "." + t.prop, &v, out);
         }
+        Tween& cur = play.tweens[i];
         if (k >= 1.0) {
-            if (t.notify) done.push_back({t.tag, t.onComplete});
+            if (cur.notify) done.push_back({cur.tag, cur.onComplete});
+            auto fin = cur.done;
             play.tweens.erase(play.tweens.begin() + i);
+            if (fin) finished.push_back(fin);
         } else i++;
     }
+    for (auto& f : finished) f();
     for (auto& d : done) {
         if (!d.second.empty()) call(d.second, {d.first});
         call("onTweenCompleted", {d.first});
@@ -1735,6 +1902,39 @@ void Scripts::loadForSong() {
     setGlobal("lowQuality", false);
     setGlobal("shadersEnabled", false);
     setGlobal("buildTarget", "android");
+    setGlobal("version", "1.0.4");
+    setGlobal("framerate", 60);
+    setGlobal("playbackRate", 1);
+    setGlobal("healthGainMult", 1);
+    setGlobal("healthLossMult", 1);
+    setGlobal("scoreZoom", true);
+    setGlobal("cameraZoomOnBeat", true);
+    setGlobal("flashingLights", true);
+    setGlobal("noteOffset", gSet.offset);
+    setGlobal("splashAlpha", 0);
+    setGlobal("healthBarAlpha", 1);
+    for (const char* n : {"instakillOnMiss", "practice", "guitarHeroSustains", "noResetButton", "hideHud", "seenCutscene",
+                          "inGameOver", "gfSection", "altAnim", "startedCountdown"})
+        setGlobal(n, false);
+    for (const char* n : {"noteSkin", "noteSkinPostfix", "splashSkin", "splashSkinPostfix", "customSubstate", "customSubstateName",
+                          "ratingFC", "difficultyNameTranslation"})
+        setGlobal(n, "");
+    setGlobal("difficultyNameTranslation", play.diff == "easy" ? "Easy" : play.diff == "hard" ? "Hard" : "Normal");
+    setGlobal("difficultyPath", play.diff);
+    setGlobal("timeBarType", "Time Left");
+    setGlobal("deaths", 0);
+    setGlobal("ratingName", "?");
+    setGlobal("totalPlayed", 0);
+    setGlobal("totalNotesHit", 0);
+    setGlobal("curDecBeat", 0);
+    setGlobal("curDecStep", 0);
+    setGlobal("loadedSongName", play.info.title);
+    setGlobal("loadedSongPath", play.info.slug);
+    setGlobal("chartPath", play.info.charts.count(play.diff) ? play.info.charts[play.diff] : "");
+    setGlobal("hasVocals", play.voices != nullptr);
+    setGlobal("week", play.info.week);
+    setGlobal("weekRaw", 0);
+    setGlobal("currentModDirectory", play.info.mod);
     for (int i = 0; i < 4; i++) {
         std::string n = std::to_string(i);
         setGlobal("defaultOpponentStrumX" + n, play.strums[i].x);
@@ -1752,18 +1952,21 @@ void Scripts::loadForSong() {
     auto addDir = [&](const std::string& root, const std::string& rel) {
         std::string d = findCI(root, rel);
         if (d.empty()) return;
-        for (auto& f : modListFiles(d, ".lua")) add(f);
+        for (const char* ext : {".lua", ".hx"})
+            for (auto& f : modListFiles(d, ext)) add(f);
     };
     auto addFile = [&](const std::string& rel) {
-        std::string f = modFind(rel);
-        if (!f.empty()) add(f);
+        for (const char* ext : {".lua", ".hx"}) {
+            std::string f = modFind(rel + ext);
+            if (!f.empty()) add(f);
+        }
     };
     // 1) scripts globales: mods/scripts, mods con runsGlobally y el mod de la cancion
     addDir(modsDir(), "scripts");
     for (auto& m : modsList())
         if (m.enabled && (m.global || m.root == play.info.modRoot)) addDir(m.root, "scripts");
     // 2) escenario
-    addFile("stages/" + play.info.stage + ".lua");
+    addFile("stages/" + play.info.stage);
     // 3) tipos de nota y eventos propios que usa el chart
     std::set<std::string> types, evs;
     for (auto& n : play.notes)
@@ -1772,9 +1975,9 @@ void Scripts::loadForSong() {
         if (!e.name.empty()) evs.insert(e.name);
     auto safe = [](const std::string& s) { return s.find('/') == std::string::npos && s.find("..") == std::string::npos; };
     for (auto& t : types)
-        if (safe(t)) addFile("custom_notetypes/" + t + ".lua");
+        if (safe(t)) addFile("custom_notetypes/" + t);
     for (auto& e : evs)
-        if (safe(e)) addFile("custom_events/" + e + ".lua");
+        if (safe(e)) addFile("custom_events/" + e);
     // 4) scripts de la cancion (data/<cancion>/*.lua y songs/<cancion>/*.lua)
     std::string slug = play.info.slug;
     for (auto& m : modsList()) {
@@ -1782,6 +1985,7 @@ void Scripts::loadForSong() {
         addDir(m.root, "data/" + slug);
         addDir(m.root, "songs/" + slug);
     }
+    loaded = true;
 }
 
 // ================================================================ llamadas entre scripts
@@ -1798,35 +2002,26 @@ Script* Scripts::find(const std::string& name) {
 }
 
 LVal Scripts::callOne(Script& s, const std::string& fn, const std::vector<LVal>& args) {
-    LVal ret;
-    if (s.closed || depth >= 8) return ret;
-    lua_State* L = s.L;
-    rawGetGlobal(L, fn.c_str());
-    if (!lua_isfunction(L, -1)) {
-        lua_pop(L, 1);
-        return ret;
-    }
+    if (depth >= 8) return LVal();
     depth++;
-    for (const LVal& a : args) push(L, a);
-    if (depth == 1) armBudget(L);
-    if (protectedCall(s, (int)args.size(), 1) != LUA_OK) {
-        const char* e = lua_tostring(L, -1);
-        s.report("err:" + fn, fn + ": " + (e ? e : "error"));
-    } else ret = toVal(L, -1);
-    lua_pop(L, 1);
+    LVal ret = callScript(s, fn, args, depth == 1);
     depth--;
     return ret;
 }
 
-void Scripts::callOthers(const Script* self, const std::string& fn, const std::vector<LVal>& args) {
+void Scripts::callOthers(const Script* self, const std::string& fn, const std::vector<LVal>& args, int which) {
     size_t n = list.size();
     for (size_t i = 0; i < n; i++)
-        if (list[i].get() != self) callOne(*list[i], fn, args);
+        if (list[i].get() != self && (which & (list[i]->isHx ? SCR_HX : SCR_LUA))) callOne(*list[i], fn, args);
 }
 
-void Scripts::setIn(Script& s, const std::string& name, const LVal& v) { rawSetGlobal(s.L, name.c_str(), v); }
+void Scripts::setIn(Script& s, const std::string& name, const LVal& v) {
+    if (s.isHx) s.hs->setGlobal(name, valOf(v));
+    else rawSetGlobal(s.L, name.c_str(), v);
+}
 
 LVal Scripts::getFrom(Script& s, const std::string& name) {
+    if (s.isHx) return lvalOf(s.hs->global(name));
     rawGetGlobal(s.L, name.c_str());
     LVal v = toVal(s.L, -1);
     lua_pop(s.L, 1);
