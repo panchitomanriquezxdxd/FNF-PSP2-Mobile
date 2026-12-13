@@ -59,10 +59,10 @@ Stage propio (`stages/<nombre>.json`; rutas relativas a `images/`, posiciones = 
 ```
 Si el stage no existe se usa uno del juego base (`spooky`, `rooftop`, `carlos` o el teatro por defecto).
 
-**Scripts Lua y eventos del chart**: ver [LUA.md](LUA.md).
+**Scripts Lua, HScript (Haxe) y eventos del chart**: ver [LUA.md](LUA.md).
 
-**Limitaciones**: solo audio `.ogg` (no mp3/wav); no hay HScript; los personajes deben usar atlas Sparrow (`.xml`),
-no Adobe Animate (`Animation.json`); la API Lua es un subconjunto de la de Psych Engine.
+**Limitaciones**: solo audio `.ogg` (no mp3/wav); no hay shaders ni video; los personajes deben usar atlas Sparrow (`.xml`),
+no Adobe Animate (`Animation.json`); la API de Psych Engine no está completa (cobertura en LUA.md).
 
 ## Assets
 `app/src/main/assets` se extrajo con `tools/extract_iso.py FNF_PS2.ISO app/src/main/assets` (sin el ELF).
